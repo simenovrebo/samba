@@ -41,7 +41,9 @@ jobs:
       - name: Install build dependencies (Samba debian12 bootstrap)
         run: |
           bash bootstrap/generated-dists/debian12/bootstrap.sh
-          bash bootstrap/generated-dists/debian12/locale.sh
+          # locale.sh exits early when LC_ALL is already set
+          env -u LC_ALL -u LANG -u LANGUAGE \
+            bash bootstrap/generated-dists/debian12/locale.sh
 
       - name: Create build user
         run: |
@@ -61,20 +63,23 @@ jobs:
           runuser -u samba -- make test TESTS="$TESTS"
 
       - name: Manual provision
+        # Like a real deployment this runs as root: provision chowns
+        # files (sysvol ACLs), which an unprivileged user cannot do
+        # outside selftest's uid_wrapper.
         run: |
-          d="$(runuser -u samba -- mktemp -d)"
-          runuser -u samba -- bin/samba-tool domain provision \
+          d="$(mktemp -d)"
+          bin/samba-tool domain provision \
             --targetdir="$d" \
             --realm=CI.EXAMPLE.COM \
             --domain=CI \
             --server-role=dc \
             --dns-backend=SAMBA_INTERNAL \
             --adminpass='Ci-Passw0rd!'
-          runuser -u samba -- bin/ldbsearch \
+          bin/ldbsearch \
             -H "$d/private/sam.ldb" \
             -b CN=Schema,CN=Configuration,DC=ci,DC=example,DC=com \
             -s base objectVersion
-          runuser -u samba -- bin/ldbsearch \
+          bin/ldbsearch \
             -H "$d/private/sam.ldb" \
             -b DC=ci,DC=example,DC=com \
             -s base msDS-Behavior-Version
