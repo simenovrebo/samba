@@ -23,7 +23,7 @@ import shutil
 import tempfile
 
 import ldb
-from samba import dsdb
+from samba import auth, dsdb
 from samba.auth import system_session
 from samba.credentials import Credentials
 from samba.param import LoadParm
@@ -69,11 +69,29 @@ class OptionalFeatureTestBase(SambaToolCmdTest):
         self.creds.guess(self.lp)
         self.samdb = self.connect()
 
-    def connect(self):
+    def sam_path(self):
+        return os.path.join(self.tempsambadir, "private", "sam.ldb")
+
+    def connect(self, session_info=None):
         """A new connection, which reads the functional levels again"""
-        return SamDB(session_info=system_session(),
+        if session_info is None:
+            session_info = system_session()
+        return SamDB(url=self.sam_path(),
+                     session_info=session_info,
                      credentials=self.creds,
                      lp=self.lp)
+
+    def user_session(self, dn):
+        flags = (auth.AUTH_SESSION_INFO_DEFAULT_GROUPS |
+                 auth.AUTH_SESSION_INFO_AUTHENTICATED |
+                 auth.AUTH_SESSION_INFO_SIMPLE_PRIVILEGES)
+        return auth.user_session(self.samdb, lp_ctx=self.lp, dn=dn,
+                                 session_info_flags=flags)
+
+    def admin_session(self):
+        """Administrator is a member of Enterprise Admins"""
+        sid = self.samdb.get_domain_sid()
+        return self.user_session(f"<SID={sid}-500>")
 
     def partitions_dn(self):
         return f"CN=Partitions,{self.samdb.get_config_basedn()}"
@@ -161,10 +179,7 @@ class Database32kPagesTests(OptionalFeatureTestBase):
         self.assertNotIn(self.feature, self.enabled_features(self.ntds_dn))
 
     def test_00_page_size(self):
-        # The provision does not write it, the DC does on startup
-        self.assertIsNone(self.page_size())
-
-        dsdb.check_and_update_fl(self.samdb, self.lp)
+        # The provision writes it, and so does the DC on startup
         self.assertEqual(self.page_size(), 32768)
 
         # Below level 2025 the DC does not advertise it
@@ -222,6 +237,66 @@ class Database32kPagesTests(OptionalFeatureTestBase):
         self.assertEqual(int(res[0]["forestFunctionality"][0]),
                          dsdb.DS_DOMAIN_FUNCTION_2025)
 
+    def test_45_other_dc(self):
+        """Another DC that does not advertise 32K pages, or that is the
+        Domain Naming Master"""
+        ntds = ldb.Dn(self.samdb, str(self.ntds_dn))
+        servers_dn = ntds.parent().parent()
+        dc2 = f"CN=OPTFEATDC2,{servers_dn}"
+        dc2_ntds = f"CN=NTDS Settings,{dc2}"
+        self.samdb.add({"dn": dc2, "objectClass": "server"})
+        self.addCleanup(self.samdb.delete, dc2, ["tree_delete:1"])
+        self.samdb.add({"dn": dc2_ntds,
+                        "objectClass": "nTDSDSA",
+                        "msDS-Behavior-Version": "10"},
+                       ["relax:0"])
+
+        self.assert_enable_fails(self.partitions_dn(),
+                                 PAGES_32K_GUID,
+                                 ldb.ERR_UNWILLING_TO_PERFORM,
+                                 "OPTFEATDC2")
+        self.assert_not_enabled()
+
+        res = self.samdb.search(base=self.partitions_dn(),
+                                scope=ldb.SCOPE_BASE,
+                                attrs=["fSMORoleOwner"])
+        owner = str(res[0]["fSMORoleOwner"][0])
+        self.set_naming_master(dc2_ntds)
+        self.addCleanup(self.set_naming_master, owner)
+
+        self.assert_enable_fails(self.partitions_dn(),
+                                 PAGES_32K_GUID,
+                                 ldb.ERR_UNWILLING_TO_PERFORM,
+                                 "not the Domain Naming Master")
+        self.assert_not_enabled()
+
+    def set_naming_master(self, ntds_dn):
+        msg = ldb.Message()
+        msg.dn = ldb.Dn(self.samdb, self.partitions_dn())
+        msg["fSMORoleOwner"] = ldb.MessageElement(
+            str(ntds_dn), ldb.FLAG_MOD_REPLACE, "fSMORoleOwner")
+        self.samdb.modify(msg)
+
+    def test_47_no_right(self):
+        """A user without the Manage-Optional-Features right"""
+        name = "optfeatuser"
+        self.samdb.newuser(name, "1qaz@WSX3edc$RFV")
+        user_dn = f"CN={name},CN=Users,{self.samdb.domain_dn()}"
+        self.addCleanup(self.samdb.delete, user_dn)
+
+        userdb = self.connect(self.user_session(user_dn))
+        msg = ldb.Message()
+        msg.dn = ldb.Dn(userdb, "")
+        msg["enableOptionalFeature"] = ldb.MessageElement(
+            f"{self.partitions_dn()}:{PAGES_32K_GUID}",
+            ldb.FLAG_MOD_ADD,
+            "enableOptionalFeature")
+        with self.assertRaises(ldb.LdbError) as e:
+            userdb.modify(msg)
+        num, estr = e.exception.args
+        self.assertEqual(num, ldb.ERR_INSUFFICIENT_ACCESS_RIGHTS, estr)
+        self.assert_not_enabled()
+
     def test_50_page_size_missing(self):
         msg = ldb.Message()
         msg.dn = ldb.Dn(self.samdb, self.ntds_dn)
@@ -244,6 +319,11 @@ class Database32kPagesTests(OptionalFeatureTestBase):
                                      ldb.ERR_UNWILLING_TO_PERFORM,
                                      "can only be enabled forest-wide")
 
+        self.assert_enable_fails(self.partitions_dn(),
+                                 "00000000-1111-2222-3333-444444444444",
+                                 ldb.ERR_OPERATIONS_ERROR,
+                                 "unable to find optional feature")
+
         missing = f"CN=missing,{self.partitions_dn()}"
         self.assert_enable_fails(missing,
                                  PAGES_32K_GUID,
@@ -252,7 +332,10 @@ class Database32kPagesTests(OptionalFeatureTestBase):
         self.assert_not_enabled()
 
     def test_70_enable(self):
+        """Enable it as Administrator, who has the
+        Manage-Optional-Features right"""
         self.assertEqual(self.page_size(), 32768)
+        self.samdb = self.connect(self.admin_session())
         self.enable(self.partitions_dn(), PAGES_32K_GUID)
 
         self.assertIn(self.feature,
@@ -272,6 +355,31 @@ class Database32kPagesTests(OptionalFeatureTestBase):
                                  ldb.ERR_ATTRIBUTE_OR_VALUE_EXISTS,
                                  "")
 
+    def test_75_samba_tool_list(self):
+        cmd = f"samba-tool forest optionalfeature list -H {self.sam_path()}"
+        result, out, err = self.run_command(cmd)
+        self.assertEqual(result, 0, err)
+        self.assertIn("Database 32k Pages Feature\n"
+                      f"    GUID: {PAGES_32K_GUID}\n"
+                      "    Required forest functional level: 2025\n"
+                      "    Enabled: yes\n", out)
+        self.assertIn("Recycle Bin Feature\n"
+                      f"    GUID: {RECYCLE_BIN_GUID}\n"
+                      "    Required forest functional level: 2008 R2\n"
+                      "    Enabled: no\n", out)
+
+        cmd = ("samba-tool forest optionalfeature enable "
+               f"-H {self.sam_path()} '{PAGES_32K_GUID}'")
+        result, out, err = self.run_command(cmd)
+        self.assertNotEqual(result, 0)
+        self.assertIn("is already enabled", err)
+
+        cmd = ("samba-tool forest optionalfeature enable "
+               f"-H {self.sam_path()} 'No Such Feature'")
+        result, out, err = self.run_command(cmd)
+        self.assertNotEqual(result, 0)
+        self.assertIn("Unknown optional feature", err)
+
     def test_80_many_values(self):
         """More values in a non-linked attribute than a Windows DC with
         32K pages can store (about 3200)
@@ -288,6 +396,24 @@ class Database32kPagesTests(OptionalFeatureTestBase):
                                 attrs=["otherTelephone"])
         self.assertEqual(sorted(str(v) for v in res[0]["otherTelephone"]),
                          sorted(values))
+
+
+class SambaToolEnable32kPagesTests(OptionalFeatureTestBase):
+    """samba-tool forest optionalfeature enable, in a new 2025 forest"""
+
+    provision_args = ("--base-schema=2025 "
+                      "--function-level=2025 "
+                      "--option='ad dc functional level = 2025'")
+
+    def test_enable(self):
+        cmd = ("samba-tool forest optionalfeature enable "
+               f"-H {self.sam_path()} 'Database 32k Pages Feature'")
+        result, out, err = self.run_command(cmd)
+        self.assertEqual(result, 0, err)
+        self.assertIn("Enabled Database 32k Pages Feature", out)
+
+        feature = self.feature_dn("Database 32k Pages Feature").lower()
+        self.assertIn(feature, self.enabled_features(self.partitions_dn()))
 
 
 if __name__ == "__main__":
