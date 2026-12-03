@@ -28,6 +28,8 @@ rm -rf $PREFIX/simple-dc
 testit "simple-dc-guids" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --domain-sid=S-1-5-21-4177067393-1453636373-93818738 --domain-guid=6054d36d-2bfd-44f1-a9cd-32cfbb06480b --ntds-guid=b838f255-c8aa-4fe8-9402-b7d61ca3bd1b --invocationid=6d4cff9a-2bbf-4b4c-98a2-36242ddb0bd6 --targetdir=$PREFIX/simple-dc --use-ntvfs
 rm -rf $PREFIX/simple-dc-2008r2-schema
 testit "simple-dc-2008r2-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2008r2-schema --use-ntvfs --base-schema=2008_R2
+rm -rf $PREFIX/simple-dc-2008r2-schema-adprep
+testit "simple-dc-2008r2-schema-adprep" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2008r2-schema-adprep --use-ntvfs --base-schema=2008_R2 --adprep-level=2008_R2
 rm -rf $PREFIX/simple-dc-2012-schema
 testit "simple-dc-2012-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2012-schema --use-ntvfs --base-schema=2012
 rm -rf $PREFIX/simple-dc-2012r2-schema
@@ -88,6 +90,7 @@ testit "$tname simple-dc" check_baseschema simple-dc $V_2019
 testit "$tname simple-member" check_baseschema simple-member $V_2019
 testit "$tname simple-standalone" check_baseschema simple-standalone $V_2019
 testit "$tname simple-dc-2008r2-schema" check_baseschema simple-dc-2008r2-schema $V_2008_R2
+testit "$tname simple-dc-2008r2-schema-adprep" check_baseschema simple-dc-2008r2-schema-adprep $V_2008_R2
 testit "$tname simple-dc-2012-schema" check_baseschema simple-dc-2012-schema $V_2012
 testit "$tname simple-dc-2012r2-schema" check_baseschema simple-dc-2012r2-schema $V_2012_R2
 testit "$tname simple-dc-2016-schema" check_baseschema simple-dc-2016-schema $V_2016
@@ -100,6 +103,7 @@ rm -rf $PREFIX/simple-member
 rm -rf $PREFIX/simple-standalone
 rm -rf $PREFIX/partitions-only-dc
 rm -rf $PREFIX/simple-dc-2008r2-schema
+rm -rf $PREFIX/simple-dc-2008r2-schema-adprep
 rm -rf $PREFIX/simple-dc-2012-schema
 rm -rf $PREFIX/simple-dc-2012r2-schema
 rm -rf $PREFIX/simple-dc-2016-schema
