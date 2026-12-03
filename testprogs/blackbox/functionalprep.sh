@@ -109,9 +109,48 @@ level_raise_2016()
 		--domain-level=2016 --forest-level=2016
 }
 
+# Run a command that must fail with the given message
+expect_error()
+{
+	msg="$1"
+	shift 1
+
+	out=$("$@" 2>&1)
+	ret=$?
+	echo "$out"
+
+	if [ $ret -eq 0 ]; then
+		echo "Fail: the command succeeded"
+		return 1
+	fi
+	if ! echo "$out" | grep -q "$msg"; then
+		echo "Fail: the output does not contain '$msg'"
+		return 1
+	fi
+	return 0
+}
+
+level_raise_2025_schema_2019()
+{
+	expect_error "requires schema objectVersion 91" \
+		$PYTHON $BINDIR/samba-tool domain level raise \
+		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
+		--option="ad dc functional level = 2025" \
+		--domain-level=2025 --forest-level=2025
+}
+
+functional_prep_2025_schema_2019()
+{
+	expect_error "requires schema objectVersion 91" \
+		$PYTHON $BINDIR/samba-tool domain functionalprep \
+		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
+		--function-level=2025
+}
+
 level_raise_2025_dc_2016()
 {
-	$PYTHON $BINDIR/samba-tool domain level raise \
+	expect_error "lowest function level of a DC" \
+		$PYTHON $BINDIR/samba-tool domain level raise \
 		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
 		--option="ad dc functional level = 2016" \
 		--domain-level=2025 --forest-level=2025
@@ -220,11 +259,16 @@ testit "level_raise_2012R2" level_raise_2012R2 || failed=$(expr $failed + 1)
 # raise the levels to 2016
 testit "level_raise_2016" level_raise_2016 || failed=$(expr $failed + 1)
 
-# the DC must claim 2025 before the levels can be raised to 2025
-testit_expect_failure "level_raise_2025_dc_2016" level_raise_2025_dc_2016 || failed=$(expr $failed + 1)
+# level 2025 needs the 2025 schema
+testit "level_raise_2025_schema_2019" level_raise_2025_schema_2019 || failed=$(expr $failed + 1)
+testit "functional_prep_2025_schema_2019" functional_prep_2025_schema_2019 || failed=$(expr $failed + 1)
 
-# upgrade to the 2025 schema, prepare for and raise the levels to 2025
 testit "schema_upgrade_2025" schema_upgrade_2025 || failed=$(expr $failed + 1)
+
+# the DC must claim 2025 before the levels can be raised to 2025
+testit "level_raise_2025_dc_2016" level_raise_2025_dc_2016 || failed=$(expr $failed + 1)
+
+# prepare for and raise the levels to 2025
 testit "functional_prep_2025" functional_prep_2025 || failed=$(expr $failed + 1)
 testit "level_raise_2025" level_raise_2025 || failed=$(expr $failed + 1)
 testit "level_show_2025" level_show_2025 || failed=$(expr $failed + 1)

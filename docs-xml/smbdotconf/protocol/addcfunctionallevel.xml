@@ -60,8 +60,9 @@
     <para>Setting this to <constant>2025</constant> will allow
     raising the domain and forest functional level to 2025 with
     <command>samba-tool domain level raise --domain-level=2025
-    --forest-level=2025</command>. This should only be done with the
-    Windows Server 2025 schema (objectVersion 91).</para>
+    --forest-level=2025</command>. This requires the Windows Server
+    2025 schema (objectVersion 91), see <command>samba-tool domain
+    schemaupgrade --schema=2025</command>.</para>
 
     <warning><para>None of the features of functional level 2025
     (such as delegated managed service accounts and the database 32k

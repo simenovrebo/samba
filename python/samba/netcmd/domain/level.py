@@ -161,6 +161,19 @@ class cmd_domain_level(Command):
         def do_raise():
             msgs = []
 
+            # Check the schema before anything is changed
+            for requested in [domain_level, forest_level]:
+                if requested is None:
+                    continue
+                try:
+                    new_level = functional_level.string_to_level(requested)
+                except KeyError:
+                    continue
+                error = functional_level.check_schema_for_level(samdb,
+                                                                new_level)
+                if error is not None:
+                    raise CommandError(error)
+
             current_level_domain = level_domain
 
             if domain_level is not None:

@@ -77,6 +77,10 @@ class cmd_domain_functional_prep(Command):
 
         samdb = SamDB(url=H, session_info=system_session(), credentials=creds, lp=lp)
 
+        error = functional_level.check_schema_for_level(samdb, target_level)
+        if error is not None:
+            raise CommandError(error)
+
         # we're not going to get far if the config doesn't allow schema updates
         if lp.get("dsdb:schema update allowed") is None:
             lp.set("dsdb:schema update allowed", "yes")

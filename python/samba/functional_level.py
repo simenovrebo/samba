@@ -17,6 +17,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
+import ldb
+
 from samba.dsdb import (
     DS_DOMAIN_FUNCTION_2000,
     DS_DOMAIN_FUNCTION_2003,
@@ -65,6 +67,37 @@ def level_to_string(level):
     if level > DS_DOMAIN_FUNCTION_2025:
         return "higher than 2025"
     return strings.get(level, "unknown (%d)" % level)
+
+# The functional levels that need a newer schema than Samba checks for
+# the lower levels: (objectVersion, schema name for schemaupgrade)
+level_to_min_schema = {
+    DS_DOMAIN_FUNCTION_2025: (91, "2025"),
+}
+
+
+def check_schema_for_level(samdb, level):
+    """Check that the schema is new enough for a functional level.
+
+    Returns None if it is, otherwise a message saying what to do.
+    """
+    if level not in level_to_min_schema:
+        return None
+    (min_version, schema_name) = level_to_min_schema[level]
+
+    res = samdb.search(base=samdb.get_schema_basedn(),
+                       scope=ldb.SCOPE_BASE,
+                       attrs=["objectVersion"])
+    version = 0
+    if len(res) == 1 and "objectVersion" in res[0]:
+        version = int(res[0]["objectVersion"][0])
+    if version >= min_version:
+        return None
+
+    return (f"Functional level {level_to_string(level)} requires schema "
+            f"objectVersion {min_version} or later, but the schema has "
+            f"{version}. Upgrade it first with 'samba-tool domain "
+            f"schemaupgrade --schema={schema_name}'.")
+
 
 def dc_level_from_lp(lp):
     """Return the ad dc functional level as an integer from a LoadParm"""
