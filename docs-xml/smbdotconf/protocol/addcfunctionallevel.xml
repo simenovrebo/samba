@@ -68,7 +68,12 @@
     the database 32k pages optional feature, which can then be
     enabled in a forest at functional level 2025. A Samba DC has no
     8k page limit, so enabling the feature changes nothing on it.
-    The feature can't be disabled again.</para>
+    The feature can't be disabled again, see <command>samba-tool
+    forest optionalfeature</command>.</para>
+
+    <warning><para>Replication of objects larger than the 8k page
+    limit between Samba and Windows domain controllers has not been
+    tested.</para></warning>
 
     <warning><para>The other features of functional level 2025 (such
     as delegated managed service accounts) are not
