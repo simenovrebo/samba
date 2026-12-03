@@ -1,0 +1,89 @@
+# Build Samba and run a few AD DC tests on the Forgejo runner.
+
+name: samba-ad-dc
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-test:
+    runs-on: debian-13
+    timeout-minutes: 175
+    env:
+      LC_ALL: en_US.utf8
+      LANG: en_US.utf8
+      LANGUAGE: en_US
+      TESTS: >-
+        samba4.blackbox.provision.py
+        samba4.blackbox.schemaupgrade
+    steps:
+      - name: Host info
+        run: |
+          set -x
+          uname -a
+          cat /etc/os-release
+          nproc
+          free -g
+          df -h / /tmp "$GITHUB_WORKSPACE" || true
+          id
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies (Samba debian12 bootstrap)
+        run: |
+          bash bootstrap/generated-dists/debian12/bootstrap.sh
+          bash bootstrap/generated-dists/debian12/locale.sh
+
+      - name: Create build user
+        run: |
+          useradd -m -U -s /bin/bash samba
+          chown -R samba:samba "$GITHUB_WORKSPACE"
+
+      - name: Configure
+        run: |
+          runuser -u samba -- ./configure.developer
+
+      - name: Build
+        run: |
+          runuser -u samba -- make -j"$(nproc)"
+
+      - name: Test
+        run: |
+          runuser -u samba -- make test TESTS="$TESTS"
+
+      - name: Manual provision
+        run: |
+          d="$(runuser -u samba -- mktemp -d)"
+          runuser -u samba -- bin/samba-tool domain provision \
+            --targetdir="$d" \
+            --realm=CI.EXAMPLE.COM \
+            --domain=CI \
+            --server-role=dc \
+            --dns-backend=SAMBA_INTERNAL \
+            --adminpass='Ci-Passw0rd!'
+          runuser -u samba -- bin/ldbsearch \
+            -H "$d/private/sam.ldb" \
+            -b CN=Schema,CN=Configuration,DC=ci,DC=example,DC=com \
+            -s base objectVersion
+          runuser -u samba -- bin/ldbsearch \
+            -H "$d/private/sam.ldb" \
+            -b DC=ci,DC=example,DC=com \
+            -s base msDS-Behavior-Version
+
+      - name: Selftest summary
+        if: always()
+        run: |
+          if [ -f st/summary ]; then
+            cat st/summary
+          else
+            echo "no st/summary"
+          fi
