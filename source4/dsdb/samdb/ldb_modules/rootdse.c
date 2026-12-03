@@ -1333,13 +1333,23 @@ static int rootdse_add_enabled_feature(struct ldb_module *module,
 	}
 	msg->elements[0].flags = LDB_FLAG_MOD_ADD;
 
-	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
+	/*
+	 * msDS-EnabledFeature is system-only, the caller's rights were
+	 * checked before
+	 */
+	ret = dsdb_module_modify(module,
+				 msg,
+				 DSDB_FLAG_NEXT_MODULE | DSDB_FLAG_AS_SYSTEM,
+				 parent);
 	if (ret != LDB_SUCCESS) {
 		goto failed;
 	}
 
 	msg->dn = op_feature_scope_dn;
-	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
+	ret = dsdb_module_modify(module,
+				 msg,
+				 DSDB_FLAG_NEXT_MODULE | DSDB_FLAG_AS_SYSTEM,
+				 parent);
 	if (ret != LDB_SUCCESS) {
 		goto failed;
 	}
@@ -1397,6 +1407,7 @@ static int rootdse_enable_recycle_bin(struct ldb_module *module,
  * All checks are done before anything is written.
  */
 static int rootdse_enable_32k_pages(struct ldb_module *module,
+				    bool am_system,
 				    struct ldb_dn *op_feature_scope_dn,
 				    struct ldb_message *op_feature_msg,
 				    struct ldb_request *parent)
@@ -1444,6 +1455,36 @@ static int rootdse_enable_32k_pages(struct ldb_module *module,
 	}
 	if (ret != LDB_SUCCESS) {
 		goto done;
+	}
+
+	/*
+	 * "The requester MUST have the "Manage-Optional-Features" control
+	 * access right on the object representing the scope."
+	 */
+	if (!am_system) {
+		struct GUID manage_guid = {};
+		NTSTATUS status;
+
+		status = GUID_from_string(GUID_DRS_MANAGE_OPTIONAL_FEATURES,
+					  &manage_guid);
+		if (!NT_STATUS_IS_OK(status)) {
+			ret = ldb_operr(ldb);
+			goto done;
+		}
+
+		ret = dsdb_module_check_access_on_dn(module,
+						     tmp_ctx,
+						     op_feature_scope_dn,
+						     SEC_ADS_CONTROL_ACCESS,
+						     &manage_guid,
+						     parent);
+		if (ret != LDB_SUCCESS) {
+			ldb_set_errstring(ldb,
+					  "rootdse_enable_32k_pages: The "
+					  "Manage-Optional-Features right is "
+					  "required");
+			goto done;
+		}
 	}
 
 	partitions_dn = samdb_partitions_dn(ldb, tmp_ctx);
@@ -1562,11 +1603,10 @@ static int rootdse_enableoptionalfeature(struct ldb_module *module, struct ldb_r
 	TALLOC_CTX *tmp_ctx = talloc_new(ldb);
 	int ret;
 	const char *guid_string;
+	bool am_system = false;
 
-	if (security_session_user_level(session_info, NULL) != SECURITY_SYSTEM) {
-		ldb_set_errstring(ldb, "rootdse: Insufficient rights for enableoptionalfeature");
-		return LDB_ERR_UNWILLING_TO_PERFORM;
-	}
+	am_system = (security_session_user_level(session_info, NULL) ==
+		     SECURITY_SYSTEM);
 
 	ret = get_optional_feature_dn_guid(req, ldb, tmp_ctx, &op_feature_scope_dn, &op_feature_guid);
 	if (ret != LDB_SUCCESS) {
@@ -1586,15 +1626,31 @@ static int rootdse_enableoptionalfeature(struct ldb_module *module, struct ldb_r
 				       "rootdse: unable to find optional feature for %s - %s",
 				       guid_string, ldb_errstring(ldb));
 		talloc_free(tmp_ctx);
+		/*
+		 * MS-ADTS 3.1.1.3.3.28: an unknown feature is
+		 * operationsError
+		 */
+		if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+			ret = LDB_ERR_OPERATIONS_ERROR;
+		}
 		return ret;
 	}
 
 	if (strcasecmp(DS_GUID_FEATURE_RECYCLE_BIN, guid_string) == 0) {
+		/* Only the system session may enable the Recycle Bin */
+		if (!am_system) {
+			ldb_set_errstring(ldb,
+					  "rootdse: Insufficient rights for "
+					  "enableoptionalfeature");
+			talloc_free(tmp_ctx);
+			return LDB_ERR_UNWILLING_TO_PERFORM;
+		}
 			ret = rootdse_enable_recycle_bin(module, ldb,
 							 tmp_ctx, op_feature_scope_dn,
 							 op_feature_msg, req);
 	} else if (strcasecmp(DS_GUID_FEATURE_32K_PAGES, guid_string) == 0) {
 		ret = rootdse_enable_32k_pages(module,
+					       am_system,
 					       op_feature_scope_dn,
 					       op_feature_msg,
 					       req);
