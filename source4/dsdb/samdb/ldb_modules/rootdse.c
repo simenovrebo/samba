@@ -213,7 +213,9 @@ static int dsdb_module_we_are_master(struct ldb_module *module, struct ldb_dn *d
 		return LDB_SUCCESS;
 	}
 
-	ret = samdb_dn_is_our_ntdsa(ldb_module_get_ctx(module), dn, master);
+	ret = samdb_dn_is_our_ntdsa(ldb_module_get_ctx(module),
+				    owner_dn,
+				    master);
 	if (ret != LDB_SUCCESS) {
 		ldb_asprintf_errstring(ldb_module_get_ctx(module), "Failed to confirm if our ntdsDsa is %s: %s",
 				       ldb_dn_get_linearized(owner_dn), ldb_errstring(ldb_module_get_ctx(module)));
