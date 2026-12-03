@@ -270,6 +270,35 @@ class Database32kPagesTests(OptionalFeatureTestBase):
                                  "not the Domain Naming Master")
         self.assert_not_enabled()
 
+    def test_46_rodc_join_record(self):
+        """The nTDSDSA object join.py adds for an RODC at level 2025, with
+        msDS-JetDBPageSize, as Administrator with the rodc_join control"""
+        ntds = ldb.Dn(self.samdb, str(self.ntds_dn))
+        servers_dn = ntds.parent().parent()
+        rodc = f"CN=OPTFEATRODC,{servers_dn}"
+        rodc_ntds = f"CN=NTDS Settings,{rodc}"
+        admindb = self.connect(self.admin_session())
+        admindb.add({"dn": rodc, "objectClass": "server"})
+        self.addCleanup(self.samdb.delete, rodc, ["tree_delete:1"])
+
+        schema_dn = self.samdb.get_schema_basedn()
+        admindb.add({"dn": rodc_ntds,
+                     "objectClass": "nTDSDSA",
+                     "objectCategory": f"CN=NTDS-DSA-RO,{schema_dn}",
+                     "systemFlags":
+                     str(dsdb.SYSTEM_FLAG_DISALLOW_MOVE_ON_DELETE),
+                     "options": "37",
+                     "msDS-Behavior-Version": "10",
+                     "msDS-JetDBPageSize": "32768"},
+                    ["rodc_join:1:1"])
+
+        res = self.samdb.search(base=rodc_ntds,
+                                scope=ldb.SCOPE_BASE,
+                                attrs=["msDS-JetDBPageSize",
+                                       "msDS-Behavior-Version"])
+        self.assertEqual(int(res[0]["msDS-Behavior-Version"][0]), 10)
+        self.assertEqual(int(res[0]["msDS-JetDBPageSize"][0]), 32768)
+
     def set_naming_master(self, ntds_dn):
         msg = ldb.Message()
         msg.dn = ldb.Dn(self.samdb, self.partitions_dn())
@@ -285,16 +314,34 @@ class Database32kPagesTests(OptionalFeatureTestBase):
         self.addCleanup(self.samdb.delete, user_dn)
 
         userdb = self.connect(self.user_session(user_dn))
-        msg = ldb.Message()
-        msg.dn = ldb.Dn(userdb, "")
-        msg["enableOptionalFeature"] = ldb.MessageElement(
-            f"{self.partitions_dn()}:{PAGES_32K_GUID}",
-            ldb.FLAG_MOD_ADD,
-            "enableOptionalFeature")
-        with self.assertRaises(ldb.LdbError) as e:
-            userdb.modify(msg)
-        num, estr = e.exception.args
+
+        def enable(value):
+            msg = ldb.Message()
+            msg.dn = ldb.Dn(userdb, "")
+            msg["enableOptionalFeature"] = ldb.MessageElement(
+                value, ldb.FLAG_MOD_ADD, "enableOptionalFeature")
+            with self.assertRaises(ldb.LdbError) as e:
+                userdb.modify(msg)
+            return e.exception.args
+
+        num, estr = enable(f"{self.partitions_dn()}:{PAGES_32K_GUID}")
         self.assertEqual(num, ldb.ERR_INSUFFICIENT_ACCESS_RIGHTS, estr)
+
+        # The user does not learn whether the scope exists
+        num, estr = enable(f"CN=missing,{self.partitions_dn()}:"
+                           f"{PAGES_32K_GUID}")
+        self.assertEqual(num, ldb.ERR_INSUFFICIENT_ACCESS_RIGHTS, estr)
+
+        # Malformed values
+        for value, text in [
+                (self.partitions_dn(), "unable to find GUID"),
+                (f"{self.partitions_dn()}:not-a-guid", "bad GUID"),
+                (f"=,=:{PAGES_32K_GUID}", "bad DN"),
+                (f":{PAGES_32K_GUID}", "bad DN")]:
+            num, estr = enable(value)
+            self.assertEqual(num, ldb.ERR_UNWILLING_TO_PERFORM, estr)
+            self.assertIn(text, estr)
+
         self.assert_not_enabled()
 
     def test_50_page_size_missing(self):
