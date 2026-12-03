@@ -261,7 +261,9 @@ class ForestUpdate(object):
         else:
             min_update = MIN_UPDATE
 
-        self.check_updates_range(min_update, expected_update)
+        # Preparing for the old level itself leaves nothing to apply
+        if min_update != expected_update + 1:
+            self.check_updates_range(min_update, expected_update)
 
         expected_version = functional_level_to_version[functional_level]
         found_version = int(res[0]['revision'][0])
