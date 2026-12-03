@@ -2410,14 +2410,18 @@ def provision(logger, session_info, smbconf=None,
                 if updates_allowed_overridden:
                     lp.set("dsdb:schema update allowed", "no")
 
-                current_time = nt_now()
-                # We want the GKDI key to be instantly available for use
-                use_start_time = current_time \
-                    - KEY_CYCLE_DURATION - MAX_CLOCK_SKEW
-                gkdi_root_key_dn = samdb.new_gkdi_root_key(current_time=current_time,
-                                                           use_start_time=use_start_time)
-                logger.info("gkdi/gmsa root key added with guid "
-                            f"{gkdi_root_key_dn.get_rdn_value()}")
+                # The GKDI server configuration comes with the 2012
+                # forest updates
+                if adprep_level >= DS_DOMAIN_FUNCTION_2012:
+                    current_time = nt_now()
+                    # We want the GKDI key to be instantly available for use
+                    use_start_time = current_time \
+                        - KEY_CYCLE_DURATION - MAX_CLOCK_SKEW
+                    gkdi_root_key_dn = samdb.new_gkdi_root_key(
+                        current_time=current_time,
+                        use_start_time=use_start_time)
+                    logger.info("gkdi/gmsa root key added with guid "
+                                f"{gkdi_root_key_dn.get_rdn_value()}")
 
         if not is_heimdal_built():
             create_kdc_conf(paths.kdcconf, realm, domain, os.path.dirname(lp.get("log file")))
