@@ -62,23 +62,38 @@ jobs:
         run: |
           runuser -u samba -- make test TESTS="$TESTS"
 
+      - name: Probe xattr and ACL support
+        id: probe
+        run: |
+          stat -f -c '%T' /tmp "$GITHUB_WORKSPACE"
+          f="$(mktemp)"
+          ok=true
+          setfattr -n security.test -v 1 "$f" || ok=false
+          getfattr -n security.test "$f" || ok=false
+          setfacl -m u:nobody:r "$f" || ok=false
+          getfacl "$f" || ok=false
+          echo "native xattrs and ACLs: $ok"
+          echo "xattrs=$ok" >> "$GITHUB_OUTPUT"
+
       - name: Manual provision
         # Runs as root: provision chowns files, which an unprivileged
-        # user cannot do outside selftest's uid_wrapper. The job
-        # container is unprivileged and may not write security.*
-        # xattrs, so keep the NT ACLs in a tdb (needs --use-ntvfs),
-        # as selftest does.
+        # user cannot do outside selftest's uid_wrapper. Without
+        # security.* xattrs (unprivileged job container) the NT ACLs
+        # go into a tdb, which needs --use-ntvfs, as in selftest.
         run: |
           d="$(mktemp -d)"
+          extra=()
+          if [ "${{ steps.probe.outputs.xattrs }}" != "true" ]; then
+            extra=(--use-ntvfs --use-xattrs=no)
+          fi
           bin/samba-tool domain provision \
             --targetdir="$d" \
             --realm=CI.EXAMPLE.COM \
             --domain=CI \
             --server-role=dc \
             --dns-backend=SAMBA_INTERNAL \
-            --use-ntvfs \
-            --use-xattrs=no \
-            --adminpass='Ci-Passw0rd!'
+            --adminpass='Ci-Passw0rd!' \
+            "${extra[@]}"
           bin/ldbsearch \
             -H "$d/private/sam.ldb" \
             -b CN=Schema,CN=Configuration,DC=ci,DC=example,DC=com \
