@@ -63,9 +63,11 @@ jobs:
           runuser -u samba -- make test TESTS="$TESTS"
 
       - name: Manual provision
-        # Like a real deployment this runs as root: provision chowns
-        # files (sysvol ACLs), which an unprivileged user cannot do
-        # outside selftest's uid_wrapper.
+        # Runs as root: provision chowns files, which an unprivileged
+        # user cannot do outside selftest's uid_wrapper. The job
+        # container is unprivileged and may not write security.*
+        # xattrs, so keep the NT ACLs in a tdb (needs --use-ntvfs),
+        # as selftest does.
         run: |
           d="$(mktemp -d)"
           bin/samba-tool domain provision \
@@ -74,6 +76,8 @@ jobs:
             --domain=CI \
             --server-role=dc \
             --dns-backend=SAMBA_INTERNAL \
+            --use-ntvfs \
+            --use-xattrs=no \
             --adminpass='Ci-Passw0rd!'
           bin/ldbsearch \
             -H "$d/private/sam.ldb" \
