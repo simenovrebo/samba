@@ -29,6 +29,7 @@ from samba.dsdb import (
     DS_DOMAIN_FUNCTION_2012,
     DS_DOMAIN_FUNCTION_2012_R2,
     DS_DOMAIN_FUNCTION_2016,
+    DS_DOMAIN_FUNCTION_2025,
 )
 
 MIN_UPDATE = 75
@@ -70,6 +71,10 @@ functional_level_to_max_update = {
     DS_DOMAIN_FUNCTION_2012: 81,
     DS_DOMAIN_FUNCTION_2012_R2: 81,
     DS_DOMAIN_FUNCTION_2016: 89,
+    # Microsoft documents no newer operations for Windows Server 2025
+    # (forest-wide and domain-wide updates, May 2025), so
+    # 2025 is the same as 2016. Not verified against a 2025 DC.
+    DS_DOMAIN_FUNCTION_2025: 89,
 }
 
 functional_level_to_version = {
@@ -78,6 +83,7 @@ functional_level_to_version = {
     DS_DOMAIN_FUNCTION_2012: 9,
     DS_DOMAIN_FUNCTION_2012_R2: 10,
     DS_DOMAIN_FUNCTION_2016: 16,
+    DS_DOMAIN_FUNCTION_2025: 16,
 }
 
 # No update numbers have been skipped over

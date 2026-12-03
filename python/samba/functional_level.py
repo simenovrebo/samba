@@ -25,7 +25,8 @@ from samba.dsdb import (
     DS_DOMAIN_FUNCTION_2012,
     DS_DOMAIN_FUNCTION_2012_R2,
     DS_DOMAIN_FUNCTION_2003_MIXED,
-    DS_DOMAIN_FUNCTION_2016
+    DS_DOMAIN_FUNCTION_2016,
+    DS_DOMAIN_FUNCTION_2025,
 )
 
 string_version_to_constant = {
@@ -36,6 +37,7 @@ string_version_to_constant = {
     "2012": DS_DOMAIN_FUNCTION_2012,
     "2012_R2": DS_DOMAIN_FUNCTION_2012_R2,
     "2016": DS_DOMAIN_FUNCTION_2016,
+    "2025": DS_DOMAIN_FUNCTION_2025,
 }
 
 
@@ -58,8 +60,11 @@ def level_to_string(level):
         DS_DOMAIN_FUNCTION_2012: "2012",
         DS_DOMAIN_FUNCTION_2012_R2: "2012 R2",
         DS_DOMAIN_FUNCTION_2016: "2016",
+        DS_DOMAIN_FUNCTION_2025: "2025",
     }
-    return strings.get(level, "higher than 2016")
+    if level > DS_DOMAIN_FUNCTION_2025:
+        return "higher than 2025"
+    return strings.get(level, "unknown (%d)" % level)
 
 def dc_level_from_lp(lp):
     """Return the ad dc functional level as an integer from a LoadParm"""

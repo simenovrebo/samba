@@ -71,6 +71,7 @@ from samba.dsdb import (
     DS_DOMAIN_FUNCTION_2012,
     DS_DOMAIN_FUNCTION_2012_R2,
     DS_DOMAIN_FUNCTION_2016,
+    DS_DOMAIN_FUNCTION_2025,
     ENC_ALL_TYPES,
 )
 from samba.gkdi import (
@@ -2183,6 +2184,8 @@ def provision(logger, session_info, smbconf=None,
         max_adprep_level = DS_DOMAIN_FUNCTION_2012
     elif base_schema in ["2012_R2"]:
         max_adprep_level = DS_DOMAIN_FUNCTION_2012_R2
+    elif base_schema == "2025":
+        max_adprep_level = DS_DOMAIN_FUNCTION_2025
     else:
         max_adprep_level = DS_DOMAIN_FUNCTION_2016
 
