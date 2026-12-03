@@ -64,10 +64,15 @@
     2025 schema (objectVersion 91), see <command>samba-tool domain
     schemaupgrade --schema=2025</command>.</para>
 
-    <warning><para>None of the features of functional level 2025
-    (such as delegated managed service accounts and the database 32k
-    pages optional feature) are implemented; the DC only claims
-    the level.</para></warning>
+    <para>At <constant>2025</constant> the DC advertises support for
+    the database 32k pages optional feature, which can then be
+    enabled in a forest at functional level 2025. A Samba DC has no
+    8k page limit, so enabling the feature changes nothing on it.
+    The feature can't be disabled again.</para>
+
+    <warning><para>The other features of functional level 2025 (such
+    as delegated managed service accounts) are not
+    implemented.</para></warning>
 
 
 </description>
