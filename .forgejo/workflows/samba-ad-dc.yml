@@ -23,6 +23,10 @@ jobs:
       TESTS: >-
         samba4.blackbox.provision.py
         samba4.blackbox.schemaupgrade
+        samba4.blackbox.functionalprep
+        samba.tests.samba_startup_fl_change
+        samba.tests.docs
+        samba.tests.dsdb.ad_dc_default
     steps:
       - name: Host info
         run: |
