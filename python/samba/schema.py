@@ -86,6 +86,9 @@ class Schema(object):
        "2019": ("AD_DS_Attributes_Windows_Server_v1903.ldf",
                 "AD_DS_Classes_Windows_Server_v1903.ldf",
                 88),
+       "2025": ("AD_DS_Attributes_Windows_Server_2025.ldf",
+                "AD_DS_Classes_Windows_Server_2025.ldf",
+                91),
     }
 
     def __init__(self, domain_sid, invocationid=None, schemadn=None,
