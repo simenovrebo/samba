@@ -1552,6 +1552,7 @@ wbcErr wbcListTrusts(struct wbcDomainInfo **domains,
 #define WBC_LOOKUP_DC_DS_8_REQUIRED            0x00200000
 #define WBC_LOOKUP_DC_DS_9_REQUIRED            0x00400000
 #define WBC_LOOKUP_DC_DS_10_REQUIRED           0x00800000
+#define WBC_LOOKUP_DC_DS_13_REQUIRED           0x02000000
 #define WBC_LOOKUP_DC_RETURN_DNS_NAME          0x40000000
 #define WBC_LOOKUP_DC_RETURN_FLAT_NAME         0x80000000
 
