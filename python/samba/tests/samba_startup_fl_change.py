@@ -22,6 +22,8 @@ from samba.samdb import SamDB
 from samba.auth import system_session
 from samba.param import LoadParm
 from samba import dsdb, functional_level
+from samba.dcerpc import nbt
+from samba.ndr import ndr_unpack
 import ldb
 
 
@@ -199,6 +201,56 @@ class SambaFLStartUpTests(SambaToolCmdTest):
             dsdb.DS_DOMAIN_FUNCTION_2025), "2025")
         self.assertEqual(dsdb.dc_operatingSystemVersion(
             dsdb.DS_DOMAIN_FUNCTION_2025), "10.0 (26100)")
+
+        # The netlogon response of a 2025 DC has DS_DS_13_FLAG
+        samdb2 = SamDB(session_info=self.session,
+                       credentials=self.creds,
+                       lp=self.lp)
+        server_type = self.netlogon_server_type(samdb2)
+        self.assertTrue(server_type & nbt.NBT_SERVER_DS_10)
+        self.assertTrue(server_type & nbt.NBT_SERVER_DS_13)
+
+    def netlogon_server_type(self, samdb):
+        """Return the server type flags of a netlogon (LDAP ping)
+        response, from a local search like site_dn_for_machine() does
+        """
+        # NtVer=(NETLOGON_NT_VERSION_IP|NETLOGON_NT_VERSION_WITH_CLOSEST_SITE|
+        #        NETLOGON_NT_VERSION_5EX) [0x20000014]
+        expr = "(&(DnsDomain=%s.)(NtVer=\\14\\00\\00\\20))" % (
+            samdb.domain_dns_name())
+        res = samdb.search(base="",
+                           scope=ldb.SCOPE_BASE,
+                           expression=expr,
+                           attrs=["Netlogon"])
+        self.assertEqual(len(res), 1)
+
+        response = ndr_unpack(nbt.netlogon_samlogon_response,
+                              bytes(res[0]["Netlogon"][0]))
+        self.assertTrue(response.ntver & nbt.NETLOGON_NT_VERSION_5EX)
+        response.ntver = nbt.NETLOGON_NT_VERSION_5EX
+        return response.data.server_type
+
+    def test_netlogon_ds_flags_2016(self):
+        server_dn = ldb.Dn(self.samdb, self.samdb.get_dsServiceName())
+        self.addCleanup(self.fixup_fl, server_dn, dsdb.DS_DOMAIN_FUNCTION_2008_R2)
+
+        # The DC level of the provision is 2008 R2
+        server_type = self.netlogon_server_type(self.samdb)
+        self.assertFalse(server_type & nbt.NBT_SERVER_DS_10)
+        self.assertFalse(server_type & nbt.NBT_SERVER_DS_13)
+
+        old_lp_fl = self.lp.get("ad dc functional level")
+        self.lp.set("ad dc functional level", "2016")
+        self.addCleanup(self.lp.set, "ad dc functional level", old_lp_fl)
+
+        dsdb.check_and_update_fl(self.samdb, self.lp)
+
+        samdb2 = SamDB(session_info=self.session,
+                       credentials=self.creds,
+                       lp=self.lp)
+        server_type = self.netlogon_server_type(samdb2)
+        self.assertTrue(server_type & nbt.NBT_SERVER_DS_10)
+        self.assertFalse(server_type & nbt.NBT_SERVER_DS_13)
 
 if __name__ == "__main__":
     import unittest

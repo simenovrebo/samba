@@ -614,6 +614,73 @@ class GetDCNameEx(samba.tests.TestCase):
                                                  nbt.NBT_SERVER_DS))
         self.assertFalse(cldap_netlogon_reply.server_type & nbt.NBT_SERVER_DS_9)
 
+    def test_get_dc_direct_need_2025_but_not_found(self):
+        """Test requiring that we have a FL2025 DC as answer, against the
+        FL2008R2 domain
+
+        Before DS_DIRECTORY_SERVICE_13_REQUIRED was known, this failed
+        with WERR_INVALID_FLAGS.
+        """
+        self.assertIsNotNone(self.realm)
+
+        try:
+            self._call_get_dc_name(
+                domain=self.realm,
+                flags=(netlogon.DS_RETURN_DNS_NAME |
+                       netlogon.DS_DIRECTORY_SERVICE_13_REQUIRED))
+
+            self.fail("Failed to detect that requirement for 2025 was not met")
+        except WERRORError as e:
+            enum, estr = e.args
+            self.assertEqual(enum, werror.WERR_NO_SUCH_DOMAIN,
+                             f"Incorrect error {estr} from GetDcNameEx "
+                             "looking for 2025 DC that was not available")
+
+    def test_get_dc_winbind_need_2025_but_not_found(self):
+        """Test requiring that we have a FL2025 DC as answer, against the
+        FL2008R2 domain, asking the DC of the trusted domain
+        """
+        self.assertIsNotNone(self.realm)
+
+        self.netlogon_conn = netlogon.netlogon(f"ncacn_ip_tcp:{self.trust_server}",
+                                               self.get_loadparm())
+
+        try:
+            self._call_get_dc_name(
+                domain=self.realm,
+                flags=(netlogon.DS_RETURN_DNS_NAME |
+                       netlogon.DS_DIRECTORY_SERVICE_13_REQUIRED))
+
+            self.fail("Failed to detect requirement for 2025 that is not met")
+        except WERRORError as e:
+            enum, estr = e.args
+            self.assertEqual(enum, werror.WERR_NO_SUCH_DOMAIN,
+                             f"Incorrect error {estr} from GetDcNameEx "
+                             "looking for 2025 DC that was not available")
+
+        # The CLDAP netlogon response does not have the DS_13 bit
+        net = Net(creds=self.creds, lp=self.lp)
+        cldap_netlogon_reply = net.finddc(domain=self.realm,
+                                          flags=(nbt.NBT_SERVER_LDAP |
+                                                 nbt.NBT_SERVER_DS))
+        self.assertFalse(cldap_netlogon_reply.server_type & nbt.NBT_SERVER_DS_13)
+
+    def test_get_dc_need_2016_and_2025(self):
+        """DS_DIRECTORY_SERVICE_10_REQUIRED and
+        DS_DIRECTORY_SERVICE_13_REQUIRED must not be combined
+        (MS-NRPC 3.5.4.3.1)
+        """
+        try:
+            self._call_get_dc_name(
+                domain=self.realm,
+                flags=(netlogon.DS_DIRECTORY_SERVICE_10_REQUIRED |
+                       netlogon.DS_DIRECTORY_SERVICE_13_REQUIRED))
+
+            self.fail("Combining DS_10 and DS_13 was not refused")
+        except WERRORError as e:
+            enum, estr = e.args
+            self.assertEqual(enum, werror.WERR_INVALID_FLAGS)
+
     def test_get_dc_winbind_need_2012r2_but_not_found_fallback(self):
         """Test requiring that we have a FL2012R2 DC as answer, against the
         FL2008R2 domain, then trying for just FL2008R2 (to show caching bugs)
