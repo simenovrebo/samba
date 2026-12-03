@@ -1613,6 +1613,19 @@ def fill_samdb(samdb, lp, names, logger, policyguid,
                                          attribute="objectGUID", expression="", scope=ldb.SCOPE_BASE).decode('utf8')
         assert isinstance(names.ntdsguid, str)
 
+        # At level 2025 the DC advertises support for the database 32K
+        # pages optional feature (MS-ADTS 3.1.1.9.3), as samba does on
+        # every start, see dsdb_check_and_update_fl()
+        if (domainControllerFunctionality >= DS_DOMAIN_FUNCTION_2025 and
+                schema.base_schema == "2025"):
+            m = ldb.Message()
+            m.dn = ldb.Dn(samdb, ntds_dn)
+            m["msDS-JetDBPageSize"] = ldb.MessageElement(
+                "32768", ldb.FLAG_MOD_REPLACE, "msDS-JetDBPageSize")
+            # msDS-JetDBPageSize is system only, and the provision does
+            # not run as system
+            samdb.modify(m, controls=["relax:0", "provision:0"])
+
     return samdb
 
 
