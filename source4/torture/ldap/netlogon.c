@@ -431,6 +431,9 @@ static bool test_ldap_netlogon_flags(struct torture_context *tctx,
 		printf("NBT_SERVER_DS_9 ");
 	if (server_type & NBT_SERVER_DS_10)
 		printf("NBT_SERVER_DS_10 ");
+	if (server_type & NBT_SERVER_DS_13) {
+		printf("NBT_SERVER_DS_13 ");
+	}
 	if (server_type & NBT_SERVER_HAS_DNS_NAME)
 		printf("NBT_SERVER_HAS_DNS_NAME ");
 	if (server_type & NBT_SERVER_IS_DEFAULT_NC)
