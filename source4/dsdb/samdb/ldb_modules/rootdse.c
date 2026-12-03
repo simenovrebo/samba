@@ -1282,17 +1282,19 @@ static int rootdse_enable_recycle_bin(struct ldb_module *module,struct ldb_conte
 				      struct ldb_message *op_feature_msg, struct ldb_request *parent)
 {
 	int ret;
-	const int domain_func_level = dsdb_functional_level(ldb);
+	const int forest_func_level = dsdb_forest_functional_level(ldb);
 	struct ldb_dn *ntds_settings_dn;
 	TALLOC_CTX *tmp_ctx;
 	unsigned int el_count = 0;
 	struct ldb_message *msg;
 
 	ret = ldb_msg_find_attr_as_int(op_feature_msg, "msDS-RequiredForestBehaviorVersion", 0);
-	if (domain_func_level < ret){
-		ldb_asprintf_errstring(ldb,
-				       "rootdse_enable_recycle_bin: Domain functional level must be at least %d\n",
-				       ret);
+	if (forest_func_level < ret) {
+		ldb_asprintf_errstring(
+			ldb,
+			"rootdse_enable_recycle_bin: Forest functional level "
+			"must be at least %d\n",
+			ret);
 		return LDB_ERR_UNWILLING_TO_PERFORM;
 	}
 
