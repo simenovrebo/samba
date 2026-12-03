@@ -38,7 +38,8 @@ from samba.dsdb import (
     DS_DOMAIN_FUNCTION_2008_R2,
     DS_DOMAIN_FUNCTION_2012,
     DS_DOMAIN_FUNCTION_2012_R2,
-    DS_DOMAIN_FUNCTION_2016
+    DS_DOMAIN_FUNCTION_2016,
+    DS_DOMAIN_FUNCTION_2025,
 )
 from samba.netcmd import Command, CommandError, Option
 from samba.provision import DEFAULT_MIN_PWD_LENGTH, ProvisioningError, provision
@@ -105,8 +106,8 @@ class cmd_domain_provision(Command):
                help="The server role (domain controller | dc | member server | member | standalone). Default is dc.",
                default="domain controller"),
         Option("--function-level", type="choice", metavar="FOR-FUN-LEVEL",
-               choices=["2000", "2003", "2008", "2008_R2", "2016"],
-               help="The domain and forest function level (2000 | 2003 | 2008 | 2008_R2 - always native | 2016). Default is (Windows) 2008_R2 Native.",
+               choices=["2000", "2003", "2008", "2008_R2", "2016", "2025"],
+               help="The domain and forest function level (2000 | 2003 | 2008 | 2008_R2 - always native | 2016 | 2025). Default is (Windows) 2008_R2 Native.",
                default="2008_R2"),
         Option("--base-schema", type="choice", metavar="BASE-SCHEMA",
                choices=["2008_R2", "2008_R2_old", "2012", "2012_R2", "2016", "2019",
@@ -114,7 +115,7 @@ class cmd_domain_provision(Command):
                help="The base schema files to use. Default is (Windows) 2019.",
                default="2019"),
         Option("--adprep-level", type="choice", metavar="FUNCTION_LEVEL",
-               choices=["SKIP", "2008_R2", "2012", "2012_R2", "2016"],
+               choices=["SKIP", "2008_R2", "2012", "2012_R2", "2016", "2025"],
                help="The highest functional level to prepare for. Default is based on --base-schema",
                default=None),
         Option("--next-rid", type="int", metavar="NEXTRID", default=1000,
@@ -277,6 +278,8 @@ class cmd_domain_provision(Command):
                 adprep_level = "2012"
             elif base_schema in ["2012_R2"]:
                 adprep_level = "2012_R2"
+            elif base_schema == "2025":
+                adprep_level = "2025"
             else:
                 adprep_level = "2016"
 
@@ -290,6 +293,8 @@ class cmd_domain_provision(Command):
             provision_adprep_level = DS_DOMAIN_FUNCTION_2012_R2
         elif adprep_level == "2016":
             provision_adprep_level = DS_DOMAIN_FUNCTION_2016
+        elif adprep_level == "2025":
+            provision_adprep_level = DS_DOMAIN_FUNCTION_2025
 
         if dns_backend == "SAMBA_INTERNAL" and dns_forwarder is None:
             dns_forwarder = suggested_forwarder

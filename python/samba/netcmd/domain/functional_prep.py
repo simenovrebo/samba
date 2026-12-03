@@ -50,7 +50,7 @@ class cmd_domain_functional_prep(Command):
         Option("-q", "--quiet", help="Be quiet", action="store_true"),
         Option("-v", "--verbose", help="Be verbose", action="store_true"),
         Option("--function-level", type="choice", metavar="FUNCTION_LEVEL",
-               choices=["2008_R2", "2012", "2012_R2", "2016"],
+               choices=["2008_R2", "2012", "2012_R2", "2016", "2025"],
                help="The functional level to prepare for. Default is (Windows) 2016.",
                default="2016"),
         Option("--forest-prep", action="store_true",

@@ -2011,7 +2011,7 @@ The <constant>--verbose</constant> includes more, probably useless, information.
 
 <refsect3>
 	<title>domain functionalprep [options]</title>
-	<para>Prepare a domain for functional level upgrade. If <constant>--functional-level</constant> is not used, the latest supported version is used (currently 2016).</para>
+	<para>Prepare a domain for functional level upgrade. If <constant>--functional-level</constant> is not used, 2016 is used.</para>
 	<para>
 	  There are two aspects to this preparation, relating to the forest and the domain. By default both are run.
 	  If either of <constant>--forest-prep</constant> or <constant>--domain-prep</constant> are used, only the corresponding preparation is made.
@@ -2025,7 +2025,7 @@ The <constant>--verbose</constant> includes more, probably useless, information.
 			</para></listitem>
 		</varlistentry>
 		<varlistentry>
-			<term>--functional-level [2008_R2|2012|2012_R2|2016]</term>
+			<term>--functional-level [2008_R2|2012|2012_R2|2016|2025]</term>
 			<listitem><para>
 			  The functional level to prepare for. The default is 2016.
 			</para></listitem>
