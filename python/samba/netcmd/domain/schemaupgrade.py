@@ -59,6 +59,65 @@ class ldif_schema_update:
 
         return False
 
+    def is_applied(self, samdb):
+        """Checks if a failed LDIF update is already in the database
+
+        The base schema of a database can contain more than its
+        objectVersion says: the "2016" base schema (objectVersion 87)
+        already has the changes of Sch88. Only an add of the same schema
+        object, or a modify that only adds values that are all present,
+        counts as applied.
+        """
+        changes = list(samdb.parse_ldif(self.ldif))
+        if len(changes) != 1:
+            return False
+        changetype, msg = changes[0]
+
+        if changetype == ldb.CHANGETYPE_ADD:
+            names = [name for name in ["attributeID", "governsID"]
+                     if name in msg]
+            if len(names) != 1 or "schemaIDGUID" not in msg:
+                return False
+            names.append("schemaIDGUID")
+            ignore_case = False
+        elif changetype in [ldb.CHANGETYPE_NONE, ldb.CHANGETYPE_MODIFY]:
+            names = [name for name in msg.keys() if name.lower() != "dn"]
+            for name in names:
+                if msg[name].flags() != ldb.FLAG_MOD_ADD:
+                    return False
+            if len(names) == 0:
+                return False
+            ignore_case = True
+        else:
+            return False
+
+        try:
+            res = samdb.search(base=msg.dn, scope=ldb.SCOPE_BASE,
+                               attrs=names)
+        except ldb.LdbError:
+            return False
+        if len(res) != 1:
+            return False
+
+        def values(el):
+            if ignore_case:
+                return set(bytes(v).lower() for v in el)
+            return set(bytes(v) for v in el)
+
+        for name in names:
+            if name not in res[0]:
+                return False
+            wanted = values(msg[name])
+            existing = values(res[0][name])
+            if changetype == ldb.CHANGETYPE_ADD:
+                if wanted != existing:
+                    return False
+            elif not wanted.issubset(existing):
+                return False
+
+        print("Update of %s is already in the database, skipping" % self.dn)
+        return True
+
     def apply(self, samdb):
         """Applies a single LDIF update to the schema"""
 
@@ -80,6 +139,8 @@ class ldif_schema_update:
                     raise
         except ldb.LdbError as e:
             if self.can_ignore_failure(e):
+                return 0
+            elif self.is_applied(samdb):
                 return 0
             else:
                 print("Exception: %s" % e)
