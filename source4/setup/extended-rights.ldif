@@ -196,6 +196,7 @@ appliesTo: 4828CC14-1437-45bc-9B07-AD6F015E5F28
 appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: bf967aba-0de6-11d0-a285-00aa003049e2
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 48
 
 dn: CN=msmq-Receive-Dead-Letter,CN=Extended-Rights,${CONFIGDN}
@@ -361,6 +362,7 @@ displayName: Validated SPN
 rightsGuid: f3a64788-5306-11d1-a9c5-0000f80367c1
 appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 8
 
 dn: CN=Generate-RSoP-Planning,CN=Extended-Rights,${CONFIGDN}
@@ -468,6 +470,7 @@ appliesTo: 4828cc14-1437-45bc-9b07-ad6f015e5f28
 appliesTo: bf967aba-0de6-11d0-a285-00aa003049e2
 appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 256
 
 dn: CN=DS-Execute-Intentions-Script,CN=Extended-Rights,${CONFIGDN}
@@ -536,6 +539,7 @@ displayName: MS-TS-GatewayAccess
 rightsGuid: ffa6f046-ca4b-4feb-b40d-04dfee722543
 appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 48
 
 dn: CN=Terminal-Server-License-Server,CN=Extended-Rights,${CONFIGDN}
@@ -586,6 +590,7 @@ appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: bf967aba-0de6-11d0-a285-00aa003049e2
 appliesTo: 4828CC14-1437-45bc-9B07-AD6F015E5F28
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 256
 
 dn: CN=Receive-As,CN=Extended-Rights,${CONFIGDN}
@@ -597,6 +602,7 @@ appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 appliesTo: bf967aba-0de6-11d0-a285-00aa003049e2
 appliesTo: 4828CC14-1437-45bc-9B07-AD6F015E5F28
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 256
 
 dn: CN=Send-To,CN=Extended-Rights,${CONFIGDN}
@@ -674,6 +680,7 @@ appliesTo: 5cb41ed0-0e4c-11d0-a286-00aa003049e2
 appliesTo: bf967aba-0de6-11d0-a285-00aa003049e2
 appliesTo: ce206244-5827-4a86-ba1c-1c0c386c1b64
 ${INC2012}appliesTo: 641E87A4-8326-4771-BA2D-C706DF35E35A
+${INC2025}appliesTo: 0feb936f-47b3-49f2-9386-1dedc2c23765
 validAccesses: 48
 
 dn: CN=Email-Information,CN=Extended-Rights,${CONFIGDN}
@@ -840,3 +847,12 @@ ${INC2016}rightsGuid: 9b026da6-0d3c-465c-8bee-5199d7165cba
 ${INC2016}appliesTo: bf967a86-0de6-11d0-a285-00aa003049e2
 ${INC2016}validAccesses: 8
 ${INC2016}showInAdvancedViewOnly: TRUE
+${INC2025}
+${INC2025}dn: CN=Validated-MS-DS-JetDB-Page-Size,CN=Extended-Rights,${CONFIGDN}
+${INC2025}objectClass: controlAccessRight
+${INC2025}rightsGuid: da823a60-41f0-4c89-942b-2b70a6c003d4
+${INC2025}appliesTo: f0f8ffab-1191-11d0-a060-00aa006c33ed
+${INC2025}displayName: Validated write to MS DS Jet Database Page Size
+${INC2025}localizationDisplayId: 84
+${INC2025}validAccesses: 8
+${INC2025}showInAdvancedViewOnly: TRUE

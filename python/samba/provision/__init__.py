@@ -1464,6 +1464,8 @@ def fill_samdb(samdb, lp, names, logger, policyguid,
 
         incl_2012 = ""
         incl_2016 = ""
+        # only include the 2025 changes with the 2025 schema
+        incl_2025 = "#"
         if "2008" in schema.base_schema:
             # exclude 2012 and later changes if we're using a 2008 schema
             incl_2012 = "#"
@@ -1471,6 +1473,8 @@ def fill_samdb(samdb, lp, names, logger, policyguid,
         elif "2012" in schema.base_schema:
             # exclude 2016 and later changes if we're using a 2012 schema
             incl_2016 = "#"
+        elif schema.base_schema == "2025":
+            incl_2025 = ""
 
         setup_add_ldif(samdb, setup_path("provision_configuration.ldif"), {
                 "CONFIGDN": names.configdn,
@@ -1492,12 +1496,14 @@ def fill_samdb(samdb, lp, names, logger, policyguid,
                 "EXTENDEDRIGHTS_DESCRIPTOR": protected2_descr,
                 "PARTITIONS_DESCRIPTOR": partitions_descr,
                 "SITES_DESCRIPTOR": sites_descr,
+                "INC2025": incl_2025,
                 })
 
         setup_add_ldif(samdb, setup_path("extended-rights.ldif"), {
                 "CONFIGDN": names.configdn,
                 "INC2012": incl_2012,
                 "INC2016": incl_2016,
+                "INC2025": incl_2025,
                 })
 
         logger.info("Setting up display specifiers")

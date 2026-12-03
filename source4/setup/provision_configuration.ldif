@@ -495,6 +495,14 @@ msDS-OptionalFeatureFlags: 1
 msDS-RequiredForestBehaviorVersion: 4
 systemFlags: -1946157056
 
+${INC2025}dn: CN=Database 32k Pages Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,${CONFIGDN}
+${INC2025}objectClass: top
+${INC2025}objectClass: msDS-OptionalFeature
+${INC2025}msDS-OptionalFeatureGUID: 52982ac6-1e73-754f-ae24-73ae2775aab8
+${INC2025}msDS-OptionalFeatureFlags: 1
+${INC2025}msDS-RequiredForestBehaviorVersion: 10
+${INC2025}systemFlags: -1946157056
+${INC2025}
 dn: CN=Query-Policies,CN=Directory Service,CN=Windows NT,CN=Services,${CONFIGDN}
 objectClass: top
 objectClass: container
