@@ -681,6 +681,68 @@ class GetDCNameEx(samba.tests.TestCase):
             enum, estr = e.args
             self.assertEqual(enum, werror.WERR_INVALID_FLAGS)
 
+    def _check_not_found(self, flags, what, winbind=False):
+        """Check that DsRGetDCNameEx2 finds no DC in the FL2008R2 domain
+        for the flags (they failed with WERR_INVALID_FLAGS before)
+        """
+        self.assertIsNotNone(self.realm)
+
+        if winbind:
+            self.netlogon_conn = netlogon.netlogon(
+                f"ncacn_ip_tcp:{self.trust_server}",
+                self.get_loadparm())
+
+        try:
+            self._call_get_dc_name(domain=self.realm,
+                                   flags=netlogon.DS_RETURN_DNS_NAME | flags)
+
+            self.fail(f"Failed to detect that requirement for {what} "
+                      "was not met")
+        except WERRORError as e:
+            enum, estr = e.args
+            self.assertEqual(enum, werror.WERR_NO_SUCH_DOMAIN,
+                             f"Incorrect error {estr} from GetDcNameEx "
+                             f"looking for {what} that was not available")
+
+    def _check_invalid_flags(self, flags):
+        try:
+            self._call_get_dc_name(domain=self.realm, flags=flags)
+
+            self.fail(f"Flags 0x{flags:08x} were not refused")
+        except WERRORError as e:
+            enum, estr = e.args
+            self.assertEqual(enum, werror.WERR_INVALID_FLAGS)
+
+    def test_get_dc_direct_need_2022_but_not_found(self):
+        self._check_not_found(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED,
+                              "a 2022 DC")
+
+    def test_get_dc_winbind_need_2022_but_not_found(self):
+        self._check_not_found(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED,
+                              "a 2022 DC", winbind=True)
+
+    def test_get_dc_direct_need_key_list_but_not_found(self):
+        """Samba's KDC does not support key list requests"""
+        self._check_not_found(netlogon.DS_KEY_LIST_SUPPORT_REQUIRED |
+                              netlogon.DS_KDC_REQUIRED,
+                              "a DC supporting key list requests")
+
+    def test_get_dc_winbind_need_key_list_but_not_found(self):
+        self._check_not_found(netlogon.DS_KEY_LIST_SUPPORT_REQUIRED |
+                              netlogon.DS_KDC_REQUIRED,
+                              "a DC supporting key list requests",
+                              winbind=True)
+
+    def test_get_dc_need_key_list_without_kdc(self):
+        """DS_KEY_LIST_SUPPORT_REQUIRED needs DS_KDC_REQUIRED
+        (MS-NRPC 3.5.4.3.1)
+        """
+        self._check_invalid_flags(netlogon.DS_KEY_LIST_SUPPORT_REQUIRED)
+
+    def test_get_dc_need_2022_and_2025(self):
+        self._check_invalid_flags(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED |
+                                  netlogon.DS_DIRECTORY_SERVICE_13_REQUIRED)
+
     def test_get_dc_winbind_need_2012r2_but_not_found_fallback(self):
         """Test requiring that we have a FL2012R2 DC as answer, against the
         FL2008R2 domain, then trying for just FL2008R2 (to show caching bugs)

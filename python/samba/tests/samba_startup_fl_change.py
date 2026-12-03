@@ -208,7 +208,10 @@ class SambaFLStartUpTests(SambaToolCmdTest):
                        lp=self.lp)
         server_type = self.netlogon_server_type(samdb2)
         self.assertTrue(server_type & nbt.NBT_SERVER_DS_10)
+        self.assertTrue(server_type & nbt.NBT_SERVER_DS_12)
         self.assertTrue(server_type & nbt.NBT_SERVER_DS_13)
+        # The KDC does not support key list requests
+        self.assertFalse(server_type & nbt.NBT_SERVER_KEY_LIST)
 
     def netlogon_server_type(self, samdb):
         """Return the server type flags of a netlogon (LDAP ping)
@@ -250,7 +253,9 @@ class SambaFLStartUpTests(SambaToolCmdTest):
                        lp=self.lp)
         server_type = self.netlogon_server_type(samdb2)
         self.assertTrue(server_type & nbt.NBT_SERVER_DS_10)
+        self.assertFalse(server_type & nbt.NBT_SERVER_DS_12)
         self.assertFalse(server_type & nbt.NBT_SERVER_DS_13)
+        self.assertFalse(server_type & nbt.NBT_SERVER_KEY_LIST)
 
 if __name__ == "__main__":
     import unittest
