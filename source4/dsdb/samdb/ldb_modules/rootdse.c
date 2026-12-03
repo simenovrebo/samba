@@ -1202,6 +1202,8 @@ static int get_optional_feature_dn_guid(struct ldb_request *req, struct ldb_cont
 	const char *guid;
 	TALLOC_CTX *tmp_ctx = talloc_new(mem_ctx);
 	NTSTATUS status;
+	bool valid = false;
+	bool null_dn = false;
 
 	ldb_val_str = ldb_msg_find_attr_as_string(msg, "enableOptionalFeature", NULL);
 	if (!ldb_val_str) {
@@ -1210,7 +1212,8 @@ static int get_optional_feature_dn_guid(struct ldb_request *req, struct ldb_cont
 		return LDB_ERR_UNWILLING_TO_PERFORM;
 	}
 
-	guid = strchr(ldb_val_str, ':');
+	/* The DN may contain a ':', the GUID can't */
+	guid = strrchr(ldb_val_str, ':');
 	if (!guid) {
 		ldb_set_errstring(ldb,
 				  "rootdse: unable to find GUID in 'enableOptionalFeature'!");
@@ -1231,8 +1234,19 @@ static int get_optional_feature_dn_guid(struct ldb_request *req, struct ldb_cont
 	}
 
 	*op_feature_scope_dn = ldb_dn_new(mem_ctx, ldb, dn);
+	TALLOC_FREE(tmp_ctx);
+	if (*op_feature_scope_dn == NULL) {
+		return ldb_oom(ldb);
+	}
 
-	talloc_free(tmp_ctx);
+	valid = ldb_dn_validate(*op_feature_scope_dn);
+	null_dn = ldb_dn_is_null(*op_feature_scope_dn);
+	if (!valid || null_dn) {
+		ldb_set_errstring(
+			ldb, "rootdse: bad DN in 'enableOptionalFeature'!");
+		return LDB_ERR_UNWILLING_TO_PERFORM;
+	}
+
 	return LDB_SUCCESS;
 }
 
@@ -1431,6 +1445,45 @@ static int rootdse_enable_32k_pages(struct ldb_module *module,
 		return ldb_module_oom(module);
 	}
 
+	partitions_dn = samdb_partitions_dn(ldb, tmp_ctx);
+	if (partitions_dn == NULL) {
+		ret = ldb_module_oom(module);
+		goto done;
+	}
+
+	/*
+	 * "The requester MUST have the "Manage-Optional-Features" control
+	 * access right on the object representing the scope." The only valid
+	 * scope is the forest, so check the right on the Partitions container
+	 * before looking at the scope, which a user without the right should
+	 * not learn anything about.
+	 */
+	if (!am_system) {
+		struct GUID manage_guid = {};
+		NTSTATUS status;
+
+		status = GUID_from_string(GUID_DRS_MANAGE_OPTIONAL_FEATURES,
+					  &manage_guid);
+		if (!NT_STATUS_IS_OK(status)) {
+			ret = ldb_operr(ldb);
+			goto done;
+		}
+
+		ret = dsdb_module_check_access_on_dn(module,
+						     tmp_ctx,
+						     partitions_dn,
+						     SEC_ADS_CONTROL_ACCESS,
+						     &manage_guid,
+						     parent);
+		if (ret != LDB_SUCCESS) {
+			ldb_set_errstring(ldb,
+					  "rootdse_enable_32k_pages: The "
+					  "Manage-Optional-Features right is "
+					  "required");
+			goto done;
+		}
+	}
+
 	/*
 	 * "If the DN does not represent an existing object, the server will
 	 * return the error operationsError"
@@ -1454,42 +1507,6 @@ static int rootdse_enable_32k_pages(struct ldb_module *module,
 		goto done;
 	}
 	if (ret != LDB_SUCCESS) {
-		goto done;
-	}
-
-	/*
-	 * "The requester MUST have the "Manage-Optional-Features" control
-	 * access right on the object representing the scope."
-	 */
-	if (!am_system) {
-		struct GUID manage_guid = {};
-		NTSTATUS status;
-
-		status = GUID_from_string(GUID_DRS_MANAGE_OPTIONAL_FEATURES,
-					  &manage_guid);
-		if (!NT_STATUS_IS_OK(status)) {
-			ret = ldb_operr(ldb);
-			goto done;
-		}
-
-		ret = dsdb_module_check_access_on_dn(module,
-						     tmp_ctx,
-						     op_feature_scope_dn,
-						     SEC_ADS_CONTROL_ACCESS,
-						     &manage_guid,
-						     parent);
-		if (ret != LDB_SUCCESS) {
-			ldb_set_errstring(ldb,
-					  "rootdse_enable_32k_pages: The "
-					  "Manage-Optional-Features right is "
-					  "required");
-			goto done;
-		}
-	}
-
-	partitions_dn = samdb_partitions_dn(ldb, tmp_ctx);
-	if (partitions_dn == NULL) {
-		ret = ldb_module_oom(module);
 		goto done;
 	}
 
