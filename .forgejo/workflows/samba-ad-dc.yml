@@ -27,6 +27,7 @@ jobs:
         samba.tests.samba_startup_fl_change
         samba.tests.docs
         samba.tests.dsdb.ad_dc_default
+        samba.tests.getdcname
     steps:
       - name: Host info
         run: |
