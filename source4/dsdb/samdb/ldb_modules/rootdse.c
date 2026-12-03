@@ -1388,6 +1388,157 @@ static int rootdse_enable_recycle_bin(struct ldb_module *module,
 					   parent);
 }
 
+/*
+ * MS-ADTS 3.1.1.9.3: the database 32K pages optional feature is forest-wide,
+ * needs forest functional level 2025 and that all DCs advertise 32K pages in
+ * msDS-JetDBPageSize. MS-ADTS 3.1.1.3.3.28: a forest-wide feature can only be
+ * enabled on the Domain Naming Master.
+ *
+ * All checks are done before anything is written.
+ */
+static int rootdse_enable_32k_pages(struct ldb_module *module,
+				    struct ldb_dn *op_feature_scope_dn,
+				    struct ldb_message *op_feature_msg,
+				    struct ldb_request *parent)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	const char *attrs[] = {"msDS-JetDBPageSize", NULL};
+	TALLOC_CTX *tmp_ctx = NULL;
+	struct ldb_dn *partitions_dn = NULL;
+	struct ldb_dn *config_dn = NULL;
+	struct ldb_result *res = NULL;
+	const char *dn_str = NULL;
+	const int forest_func_level = dsdb_forest_functional_level(ldb);
+	int required_level;
+	uint32_t feature_flags;
+	bool master = false;
+	unsigned int i;
+	int ret;
+
+	tmp_ctx = talloc_new(parent);
+	if (tmp_ctx == NULL) {
+		return ldb_module_oom(module);
+	}
+
+	/*
+	 * "If the DN does not represent an existing object, the server will
+	 * return the error operationsError"
+	 */
+	ret = dsdb_module_search_dn(module,
+				    tmp_ctx,
+				    &res,
+				    op_feature_scope_dn,
+				    NULL,
+				    DSDB_FLAG_NEXT_MODULE |
+					    DSDB_FLAG_AS_SYSTEM,
+				    parent);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		dn_str = ldb_dn_get_linearized(op_feature_scope_dn);
+		ldb_asprintf_errstring(
+			ldb,
+			"rootdse_enable_32k_pages: The scope %s "
+			"does not exist",
+			dn_str);
+		ret = LDB_ERR_OPERATIONS_ERROR;
+		goto done;
+	}
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+
+	partitions_dn = samdb_partitions_dn(ldb, tmp_ctx);
+	if (partitions_dn == NULL) {
+		ret = ldb_module_oom(module);
+		goto done;
+	}
+
+	if (ldb_dn_compare(op_feature_scope_dn, partitions_dn) != 0) {
+		dn_str = ldb_dn_get_linearized(partitions_dn);
+		ldb_asprintf_errstring(ldb,
+				       "rootdse_enable_32k_pages: The feature "
+				       "can only be enabled forest-wide (%s)",
+				       dn_str);
+		ret = LDB_ERR_UNWILLING_TO_PERFORM;
+		goto done;
+	}
+
+	feature_flags = ldb_msg_find_attr_as_uint(op_feature_msg,
+						  "msDS-OptionalFeatureFlags",
+						  0);
+	if (!(feature_flags & FOREST_OPTIONAL_FEATURE)) {
+		ldb_set_errstring(ldb,
+				  "rootdse_enable_32k_pages: The feature is "
+				  "not marked as forest-wide");
+		ret = LDB_ERR_UNWILLING_TO_PERFORM;
+		goto done;
+	}
+
+	ret = dsdb_module_we_are_master(module,
+					partitions_dn,
+					&master,
+					parent);
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+	if (!master) {
+		ldb_set_errstring(ldb,
+				  "rootdse_enable_32k_pages: This DC is not "
+				  "the Domain Naming Master");
+		ret = LDB_ERR_UNWILLING_TO_PERFORM;
+		goto done;
+	}
+
+	required_level = ldb_msg_find_attr_as_int(
+		op_feature_msg, "msDS-RequiredForestBehaviorVersion", 0);
+	if (forest_func_level < required_level) {
+		ldb_asprintf_errstring(ldb,
+				       "rootdse_enable_32k_pages: Forest "
+				       "functional level must be at least %d",
+				       required_level);
+		ret = LDB_ERR_UNWILLING_TO_PERFORM;
+		goto done;
+	}
+
+	config_dn = ldb_get_config_basedn(ldb);
+	ret = dsdb_module_search(module,
+				 tmp_ctx,
+				 &res,
+				 config_dn,
+				 LDB_SCOPE_SUBTREE,
+				 attrs,
+				 DSDB_FLAG_NEXT_MODULE | DSDB_FLAG_AS_SYSTEM,
+				 parent,
+				 "(objectClass=nTDSDSA)");
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+
+	for (i = 0; i < res->count; i++) {
+		uint32_t page_size = ldb_msg_find_attr_as_uint(
+			res->msgs[i], "msDS-JetDBPageSize", 0);
+
+		if (page_size != DS_JET_DB_PAGE_SIZE_32K) {
+			dn_str = ldb_dn_get_linearized(res->msgs[i]->dn);
+			ldb_asprintf_errstring(
+				ldb,
+				"rootdse_enable_32k_pages: %s does not "
+				"advertise 32K pages in msDS-JetDBPageSize",
+				dn_str);
+			ret = LDB_ERR_UNWILLING_TO_PERFORM;
+			goto done;
+		}
+	}
+
+	ret = rootdse_add_enabled_feature(module,
+					  op_feature_scope_dn,
+					  op_feature_msg,
+					  parent);
+
+done:
+	TALLOC_FREE(tmp_ctx);
+	return ret;
+}
+
 static int rootdse_enableoptionalfeature(struct ldb_module *module, struct ldb_request *req)
 {
 	/*
@@ -1442,6 +1593,11 @@ static int rootdse_enableoptionalfeature(struct ldb_module *module, struct ldb_r
 			ret = rootdse_enable_recycle_bin(module, ldb,
 							 tmp_ctx, op_feature_scope_dn,
 							 op_feature_msg, req);
+	} else if (strcasecmp(DS_GUID_FEATURE_32K_PAGES, guid_string) == 0) {
+		ret = rootdse_enable_32k_pages(module,
+					       op_feature_scope_dn,
+					       op_feature_msg,
+					       req);
 	} else {
 		ldb_asprintf_errstring(ldb,
 				       "rootdse: unknown optional feature %s",
