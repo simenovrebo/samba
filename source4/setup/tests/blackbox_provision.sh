@@ -12,6 +12,27 @@ shift 1
 
 . $(dirname $0)/../../../testprogs/blackbox/subunit.sh
 
+# Run a command that must fail with the given message
+expect_error()
+{
+	msg="$1"
+	shift 1
+
+	out=$("$@" 2>&1)
+	ret=$?
+	echo "$out"
+
+	if [ $ret -eq 0 ]; then
+		echo "Fail: the command succeeded"
+		return 1
+	fi
+	if ! echo "$out" | grep -q "$msg"; then
+		echo "Fail: the output does not contain '$msg'"
+		return 1
+	fi
+	return 0
+}
+
 #Prepare an empty smb.conf to ensure it is overwritten
 rm -rf $PREFIX/simple-default
 mkdir -p $PREFIX/simple-default/etc
@@ -40,6 +61,45 @@ rm -rf $PREFIX/simple-dc-2019-schema
 testit "simple-dc-2019-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2019-schema --use-ntvfs --base-schema=2019
 rm -rf $PREFIX/simple-dc-2025-schema
 testit "simple-dc-2025-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2025-schema --use-ntvfs --base-schema=2025
+# testit splits its arguments at spaces, so the options with spaces
+# need a function
+provision_2025()
+{
+	dir="$1"
+	shift 1
+
+	rm -rf "$PREFIX/$dir"
+	$PYTHON $BINDIR/samba-tool domain provision --server-role="dc" \
+		--domain=FOO --realm=foo.example.com \
+		--targetdir="$PREFIX/$dir" --use-ntvfs \
+		--function-level=2025 "$@"
+}
+
+provision_2025_level()
+{
+	provision_2025 simple-dc-2025-level --base-schema=2025 \
+		--option="ad dc functional level = 2025"
+}
+
+# functional level 2025 needs "ad dc functional level = 2025" ...
+provision_2025_level_no_option()
+{
+	expect_error "higher than its actual DC function level" \
+		provision_2025 simple-dc-2025-level-no-option --base-schema=2025
+}
+
+# ... and the 2025 schema
+provision_2025_level_2019_schema()
+{
+	expect_error "incompatible with base_schema" \
+		provision_2025 simple-dc-2025-level-2019-schema \
+		--base-schema=2019 \
+		--option="ad dc functional level = 2025"
+}
+
+testit "simple-dc-2025-level" provision_2025_level
+testit "simple-dc-2025-level-no-option" provision_2025_level_no_option
+testit "simple-dc-2025-level-2019-schema" provision_2025_level_2019_schema
 rm -rf $PREFIX/simple-member
 testit "simple-member" $PYTHON $BINDIR/samba-tool domain provision --server-role="member" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-member --use-ntvfs
 rm -rf $PREFIX/simple-standalone
@@ -87,6 +147,36 @@ check_baseschema()
 	return 1
 }
 
+check_level()
+{
+	ldbsearch="ldbsearch"
+	if [ -x "$BINDIR/ldbsearch" ]; then
+		ldbsearch="$BINDIR/ldbsearch"
+	fi
+
+	sam="$PREFIX/$1/private/sam.ldb"
+	dom="DC=foo,DC=example,DC=com"
+	config="CN=Configuration,$dom"
+
+	# the domain, the forest (CN=Partitions) and the DC (nTDSDSA)
+	out=$($ldbsearch -H "$sam" --scope=base -b "$dom" msDS-Behavior-Version)
+	out="$out
+$($ldbsearch -H "$sam" --scope=base -b "CN=Partitions,$config" msDS-Behavior-Version)"
+	out="$out
+$($ldbsearch -H "$sam" -b "CN=Sites,$config" "(objectClass=nTDSDSA)" msDS-Behavior-Version)"
+
+	found=$(echo "$out" | grep -c "^msDS-Behavior-Version: $2\$")
+	if [ "$found" -eq 3 ]; then
+		return 0
+	fi
+
+	echo "Fail: expected msDS-Behavior-Version $2 three times"
+	echo "$out"
+	return 1
+}
+
+testit "functional level simple-dc-2025-level" check_level simple-dc-2025-level 10
+
 tname="schema version"
 testit "$tname simple-default" check_baseschema simple-default $V_2019
 testit "$tname simple-dc" check_baseschema simple-dc $V_2019
@@ -99,6 +189,7 @@ testit "$tname simple-dc-2012r2-schema" check_baseschema simple-dc-2012r2-schema
 testit "$tname simple-dc-2016-schema" check_baseschema simple-dc-2016-schema $V_2016
 testit "$tname simple-dc-2019-schema" check_baseschema simple-dc-2019-schema $V_2019
 testit "$tname simple-dc-2025-schema" check_baseschema simple-dc-2025-schema $V_2025
+testit "$tname simple-dc-2025-level" check_baseschema simple-dc-2025-level $V_2025
 
 rm -rf $PREFIX/simple-default
 rm -rf $PREFIX/simple-dc
@@ -113,5 +204,8 @@ rm -rf $PREFIX/simple-dc-2012r2-schema
 rm -rf $PREFIX/simple-dc-2016-schema
 rm -rf $PREFIX/simple-dc-2019-schema
 rm -rf $PREFIX/simple-dc-2025-schema
+rm -rf $PREFIX/simple-dc-2025-level
+rm -rf $PREFIX/simple-dc-2025-level-no-option
+rm -rf $PREFIX/simple-dc-2025-level-2019-schema
 
 exit $failed

@@ -109,6 +109,48 @@ level_raise_2016()
 		--domain-level=2016 --forest-level=2016
 }
 
+level_raise_2025_dc_2016()
+{
+	$PYTHON $BINDIR/samba-tool domain level raise \
+		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
+		--option="ad dc functional level = 2016" \
+		--domain-level=2025 --forest-level=2025
+}
+
+schema_upgrade_2025()
+{
+	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2019_schema/private/sam.ldb --schema=2025
+}
+
+functional_prep_2025()
+{
+	$PYTHON $BINDIR/samba-tool domain functionalprep -H tdb://$PREFIX/2019_schema/private/sam.ldb --function-level=2025
+}
+
+level_raise_2025()
+{
+	$PYTHON $BINDIR/samba-tool domain level raise \
+		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
+		--option="ad dc functional level = 2025" \
+		--domain-level=2025 --forest-level=2025
+}
+
+level_show_2025()
+{
+	out=$($PYTHON $BINDIR/samba-tool domain level show \
+		-H tdb://$PREFIX/2019_schema/private/sam.ldb \
+		--option="ad dc functional level = 2025")
+	echo "$out"
+
+	found=$(echo "$out" | grep -c "(Windows) 2025$")
+	if [ "$found" -eq 3 ]; then
+		return 0
+	fi
+
+	echo "Fail: expected forest, domain and DC level 2025"
+	return 1
+}
+
 functional_prep_2012R2()
 {
 	$PYTHON $BINDIR/samba-tool domain functionalprep -H tdb://$PREFIX/2012R2_schema/private/sam.ldb --function-level=2012_R2
@@ -177,6 +219,15 @@ testit "functional_prep_2016" functional_prep_2016 || failed=$(expr $failed + 1)
 testit "level_raise_2012R2" level_raise_2012R2 || failed=$(expr $failed + 1)
 # raise the levels to 2016
 testit "level_raise_2016" level_raise_2016 || failed=$(expr $failed + 1)
+
+# the DC must claim 2025 before the levels can be raised to 2025
+testit_expect_failure "level_raise_2025_dc_2016" level_raise_2025_dc_2016 || failed=$(expr $failed + 1)
+
+# upgrade to the 2025 schema, prepare for and raise the levels to 2025
+testit "schema_upgrade_2025" schema_upgrade_2025 || failed=$(expr $failed + 1)
+testit "functional_prep_2025" functional_prep_2025 || failed=$(expr $failed + 1)
+testit "level_raise_2025" level_raise_2025 || failed=$(expr $failed + 1)
+testit "level_show_2025" level_show_2025 || failed=$(expr $failed + 1)
 
 cleanup_output_directories
 

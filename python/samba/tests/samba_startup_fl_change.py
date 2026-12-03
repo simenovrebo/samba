@@ -175,6 +175,31 @@ class SambaFLStartUpTests(SambaToolCmdTest):
         self.assertEqual(self.lp.get("ad dc functional level"),
                          "2016")
 
+    def test_db_dc_fl_2025(self):
+        server_dn = ldb.Dn(self.samdb, self.samdb.get_dsServiceName())
+        self.addCleanup(self.fixup_fl, server_dn, dsdb.DS_DOMAIN_FUNCTION_2008_R2)
+
+        old_lp_fl = self.lp.get("ad dc functional level")
+        self.lp.set("ad dc functional level",
+                    "2025")
+        self.addCleanup(self.lp.set, "ad dc functional level", old_lp_fl)
+
+        dsdb.check_and_update_fl(self.samdb, self.lp)
+
+        res = self.samdb.search(base=server_dn,
+                                scope=ldb.SCOPE_BASE,
+                                attrs=["msDS-Behavior-Version"])
+        self.assertEqual(int(res[0]["msDS-Behavior-Version"][0]),
+                         dsdb.DS_DOMAIN_FUNCTION_2025)
+        self.assertEqual(dsdb.DS_DOMAIN_FUNCTION_2025, 10)
+
+        self.assertEqual(functional_level.dc_level_from_lp(self.lp),
+                         dsdb.DS_DOMAIN_FUNCTION_2025)
+        self.assertEqual(functional_level.level_to_string(
+            dsdb.DS_DOMAIN_FUNCTION_2025), "2025")
+        self.assertEqual(dsdb.dc_operatingSystemVersion(
+            dsdb.DS_DOMAIN_FUNCTION_2025), "10.0 (26100)")
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

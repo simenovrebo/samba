@@ -1210,6 +1210,31 @@ class DsdbStartUpTests(TestCase):
                          dsdb.DS_DOMAIN_FUNCTION_2016)
         dsdb.check_and_update_fl(self.samdb, self.lp)
 
+    def test_higher_smb_conf_fl(self):
+        old_lp_fl = self.lp.get("ad dc functional level")
+
+        def restore_fl():
+            self.lp.set("ad dc functional level", old_lp_fl)
+            dsdb.check_and_update_fl(self.samdb, self.lp)
+
+        self.lp.set("ad dc functional level", "2025")
+        self.addCleanup(restore_fl)
+
+        # A DC may claim a higher level than the domain
+        dsdb.check_and_update_fl(self.samdb, self.lp)
+
+        res = self.samdb.search(base=self.samdb.get_dsServiceName(),
+                                scope=ldb.SCOPE_BASE,
+                                attrs=["msDS-Behavior-Version"])
+        self.assertEqual(int(res[0]["msDS-Behavior-Version"][0]),
+                         dsdb.DS_DOMAIN_FUNCTION_2025)
+
+        res = self.samdb.search(base="",
+                                scope=ldb.SCOPE_BASE,
+                                attrs=["domainFunctionality"])
+        self.assertEqual(int(res[0]["domainFunctionality"][0]),
+                         dsdb.DS_DOMAIN_FUNCTION_2016)
+
     def test_lower_smb_conf_fl(self):
         old_lp_fl = self.lp.get("ad dc functional level")
         self.lp.set("ad dc functional level",
