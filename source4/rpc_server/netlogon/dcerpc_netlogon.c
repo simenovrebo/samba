@@ -3791,7 +3791,9 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 	 * DS_DIRECTORY_SERVICE_8_REQUIRED  (Flag U)
 	 * DS_DIRECTORY_SERVICE_9_REQUIRED  (Flag V)
 	 * DS_DIRECTORY_SERVICE_10_REQUIRED (Flag W)
+	 * DS_KEY_LIST_SUPPORT_REQUIRED (Flag X)
 	 * DS_DIRECTORY_SERVICE_13_REQUIRED (Flag Y)
+	 * DS_DIRECTORY_SERVICE_12_REQUIRED (Flag Z)
 	 * DS_RETURN_DNS_NAME (Flag R)
 	 * DS_RETURN_FLAT_NAME (Flag S)
 	 *
@@ -3840,18 +3842,26 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 	}
 
 	/*
-	 * Flags B, Q, U, V, W and Y MUST NOT be combined with each other
-	 * (Z is not supported)
+	 * Flags B, Q, U, V, W, Y, and Z MUST NOT be combined with each
+	 * other
 	 */
-#define _BQUVWY ( \
+#define _BQUVWYZ ( \
 	DS_DIRECTORY_SERVICE_REQUIRED | \
 	DS_DIRECTORY_SERVICE_6_REQUIRED | \
 	DS_DIRECTORY_SERVICE_8_REQUIRED | \
 	DS_DIRECTORY_SERVICE_9_REQUIRED | \
 	DS_DIRECTORY_SERVICE_10_REQUIRED | \
 	DS_DIRECTORY_SERVICE_13_REQUIRED | \
+	DS_DIRECTORY_SERVICE_12_REQUIRED | \
 0)
-	if (multiple_bits_set(r->in.flags & _BQUVWY)) {
+	if (multiple_bits_set(r->in.flags & _BQUVWYZ)) {
+		return WERR_INVALID_FLAGS;
+	}
+
+	/* If the X bit in Flags is set, the H bit MUST also be set */
+	if ((r->in.flags & DS_KEY_LIST_SUPPORT_REQUIRED) &&
+	    !(r->in.flags & DS_KDC_REQUIRED))
+	{
 		return WERR_INVALID_FLAGS;
 	}
 
@@ -3920,8 +3930,9 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 		 */
 		this_dc_valid_flags = valid_flags;
 
-		/* Samba does not implement this */
+		/* Samba does not implement these */
 		this_dc_valid_flags &= ~DS_WEB_SERVICE_REQUIRED;
+		this_dc_valid_flags &= ~DS_KEY_LIST_SUPPORT_REQUIRED;
 
 		if (dc_level < DS_DOMAIN_FUNCTION_2012) {
 			this_dc_valid_flags &= ~DS_DIRECTORY_SERVICE_8_REQUIRED;
@@ -3933,6 +3944,9 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 			this_dc_valid_flags &= ~DS_DIRECTORY_SERVICE_10_REQUIRED;
 		}
 		if (dc_level < DS_DOMAIN_FUNCTION_2025) {
+			/* There is no functional level for 2022 */
+			this_dc_valid_flags &=
+				~DS_DIRECTORY_SERVICE_12_REQUIRED;
 			this_dc_valid_flags &=
 				~DS_DIRECTORY_SERVICE_13_REQUIRED;
 		}

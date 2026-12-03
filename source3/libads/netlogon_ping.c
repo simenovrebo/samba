@@ -86,6 +86,18 @@ bool check_cldap_reply_required_flags(uint32_t ret_flags, uint32_t req_flags)
 		return false;
 	}
 
+	if ((req_flags & DS_DIRECTORY_SERVICE_12_REQUIRED) &&
+	    !(ret_flags & NBT_SERVER_DS_12))
+	{
+		return false;
+	}
+
+	if ((req_flags & DS_KEY_LIST_SUPPORT_REQUIRED) &&
+	    !(ret_flags & NBT_SERVER_KEY_LIST))
+	{
+		return false;
+	}
+
 	return true;
 }
 
