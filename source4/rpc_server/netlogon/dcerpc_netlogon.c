@@ -3791,6 +3791,7 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 	 * DS_DIRECTORY_SERVICE_8_REQUIRED  (Flag U)
 	 * DS_DIRECTORY_SERVICE_9_REQUIRED  (Flag V)
 	 * DS_DIRECTORY_SERVICE_10_REQUIRED (Flag W)
+	 * DS_DIRECTORY_SERVICE_13_REQUIRED (Flag Y)
 	 * DS_RETURN_DNS_NAME (Flag R)
 	 * DS_RETURN_FLAT_NAME (Flag S)
 	 *
@@ -3801,7 +3802,8 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 	 * - Flags D, E, and H MUST NOT be combined with each other.
 	 * - Flag N MUST NOT be combined with the O flag.
 	 * - Flag R MUST NOT be combined with the S flag.
-	 * - Flags B, Q, U, V, and W MUST NOT be combined with each other.
+	 * - Flags B, Q, U, V, W, Y, and Z MUST NOT be combined with each
+	 *   other.
 	 * - Flag K MUST NOT be combined with any of the flags: B, C, D, E, or H.
 	 * - Flag P MUST NOT be set when the SiteName parameter is provided.
 	 * The server MUST return ERROR_INVALID_FLAGS for any of the previously
@@ -3837,15 +3839,19 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 		return WERR_INVALID_FLAGS;
 	}
 
-	/* Flags B, Q, U, V, and W MUST NOT be combined with each other */
-#define _BQUVW ( \
+	/*
+	 * Flags B, Q, U, V, W and Y MUST NOT be combined with each other
+	 * (Z is not supported)
+	 */
+#define _BQUVWY ( \
 	DS_DIRECTORY_SERVICE_REQUIRED | \
 	DS_DIRECTORY_SERVICE_6_REQUIRED | \
 	DS_DIRECTORY_SERVICE_8_REQUIRED | \
 	DS_DIRECTORY_SERVICE_9_REQUIRED | \
 	DS_DIRECTORY_SERVICE_10_REQUIRED | \
+	DS_DIRECTORY_SERVICE_13_REQUIRED | \
 0)
-	if (multiple_bits_set(r->in.flags & _BQUVW)) {
+	if (multiple_bits_set(r->in.flags & _BQUVWY)) {
 		return WERR_INVALID_FLAGS;
 	}
 
@@ -3925,6 +3931,10 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 		}
 		if (dc_level < DS_DOMAIN_FUNCTION_2016) {
 			this_dc_valid_flags &= ~DS_DIRECTORY_SERVICE_10_REQUIRED;
+		}
+		if (dc_level < DS_DOMAIN_FUNCTION_2025) {
+			this_dc_valid_flags &=
+				~DS_DIRECTORY_SERVICE_13_REQUIRED;
 		}
 		if (r->in.flags & ~this_dc_valid_flags) {
 			DBG_INFO("Forcing remote lookup to find another DC "

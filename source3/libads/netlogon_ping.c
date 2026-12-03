@@ -80,6 +80,12 @@ bool check_cldap_reply_required_flags(uint32_t ret_flags, uint32_t req_flags)
 	if (req_flags & DS_DIRECTORY_SERVICE_10_REQUIRED)
 		RETURN_ON_FALSE(ret_flags & NBT_SERVER_DS_10);
 
+	if ((req_flags & DS_DIRECTORY_SERVICE_13_REQUIRED) &&
+	    !(ret_flags & NBT_SERVER_DS_13))
+	{
+		return false;
+	}
+
 	return true;
 }
 
