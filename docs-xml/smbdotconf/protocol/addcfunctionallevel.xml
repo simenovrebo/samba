@@ -27,6 +27,10 @@
 	    <para><constant>2016</constant>: Similar to Windows
 	    2016 Functional Level</para>
 	</listitem>
+	<listitem>
+	    <para><constant>2025</constant>: Similar to Windows
+	    2025 Functional Level</para>
+	</listitem>
     </itemizedlist>
 
     <para>Normally this option should not be set as Samba will operate
@@ -52,6 +56,17 @@
     <warning><para> The Samba's Kerberos Claims and Dynamic Access
     Control features enabled with <constant>2016</constant> are
     incomplete in Samba 4.19.  </para></warning>
+
+    <para>Setting this to <constant>2025</constant> will allow
+    raising the domain and forest functional level to 2025 with
+    <command>samba-tool domain level raise --domain-level=2025
+    --forest-level=2025</command>. This should only be done with the
+    Windows Server 2025 schema (objectVersion 91).</para>
+
+    <warning><para>None of the features of functional level 2025
+    (such as delegated managed service accounts and the database 32k
+    pages optional feature) are implemented; the DC only claims
+    the level.</para></warning>
 
 
 </description>
