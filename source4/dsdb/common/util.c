@@ -4174,7 +4174,10 @@ const char *dsdb_dc_operatingSystemVersion(int dc_functional_level)
 	 * important for some clients/applications (like exchange).
 	 */
 
-	if (dc_functional_level >= DS_DOMAIN_FUNCTION_2016) {
+	if (dc_functional_level >= DS_DOMAIN_FUNCTION_2025) {
+		/* Pretend Windows 2025 */
+		operatingSystemVersion = "10.0 (26100)";
+	} else if (dc_functional_level >= DS_DOMAIN_FUNCTION_2016) {
 		/* Pretend Windows 2016 */
 		operatingSystemVersion = "10.0 (14393)";
 	} else if (dc_functional_level >= DS_DOMAIN_FUNCTION_2012_R2) {
