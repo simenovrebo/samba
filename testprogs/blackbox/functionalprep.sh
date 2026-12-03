@@ -190,6 +190,40 @@ level_show_2025()
 	return 1
 }
 
+# The 2025 schema adds the database 32K pages feature object, and at
+# level 2025 the DC advertises 32K pages
+check_32k_pages_2025()
+{
+	ldbsearch="ldbsearch"
+	if [ -x "$BINDIR/ldbsearch" ]; then
+		ldbsearch="$BINDIR/ldbsearch"
+	fi
+
+	sam="$PREFIX/2019_schema/private/sam.ldb"
+	config=$($ldbsearch -H "$sam" --scope=base -b "" \
+		configurationNamingContext |
+		sed -n 's/^configurationNamingContext: //p')
+
+	out=$($ldbsearch -H "$sam" -b "$config" \
+		"(msDS-OptionalFeatureGUID=52982ac6-1e73-754f-ae24-73ae2775aab8)" \
+		msDS-RequiredForestBehaviorVersion)
+	echo "$out"
+	if ! echo "$out" | grep -q "^msDS-RequiredForestBehaviorVersion: 10\$"; then
+		echo "Fail: no database 32K pages feature object"
+		return 1
+	fi
+
+	out=$($ldbsearch -H "$sam" -b "$config" "(objectClass=nTDSDSA)" \
+		msDS-JetDBPageSize)
+	echo "$out"
+	if ! echo "$out" | grep -q "^msDS-JetDBPageSize: 32768\$"; then
+		echo "Fail: the DC does not advertise 32K pages"
+		return 1
+	fi
+
+	return 0
+}
+
 functional_prep_2012R2()
 {
 	$PYTHON $BINDIR/samba-tool domain functionalprep -H tdb://$PREFIX/2012R2_schema/private/sam.ldb --function-level=2012_R2
@@ -272,6 +306,7 @@ testit "level_raise_2025_dc_2016" level_raise_2025_dc_2016 || failed=$(expr $fai
 testit "functional_prep_2025" functional_prep_2025 || failed=$(expr $failed + 1)
 testit "level_raise_2025" level_raise_2025 || failed=$(expr $failed + 1)
 testit "level_show_2025" level_show_2025 || failed=$(expr $failed + 1)
+testit "check_32k_pages_2025" check_32k_pages_2025 || failed=$(expr $failed + 1)
 
 cleanup_output_directories
 
