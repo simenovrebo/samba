@@ -2374,7 +2374,7 @@ The <constant>--verbose</constant> includes more, probably useless, information.
 			</para></listitem>
 		</varlistentry>
 		<varlistentry>
-			<term>--schema [2012|2012_R2|2016|2019]</term>
+			<term>--schema [2012|2012_R2|2016|2019|2025]</term>
 			<listitem><para>
 			  Upgrade to this Windows schema level. The default is 2019.
 			</para></listitem>
