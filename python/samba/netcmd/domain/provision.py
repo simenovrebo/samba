@@ -281,7 +281,7 @@ class cmd_domain_provision(Command):
 
         if adprep_level == "SKIP":
             provision_adprep_level = None
-        elif adprep_level == "2008R2":
+        elif adprep_level == "2008_R2":
             provision_adprep_level = DS_DOMAIN_FUNCTION_2008_R2
         elif adprep_level == "2012":
             provision_adprep_level = DS_DOMAIN_FUNCTION_2012
