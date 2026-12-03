@@ -532,6 +532,13 @@ class DCJoinContext(object):
 
         return ctr.objects
 
+    def schema_has_jet_db_page_size(ctx):
+        """whether the schema has msDS-JetDBPageSize (Sch90 and later)"""
+        res = ctx.samdb.search(base=ctx.schema_dn, scope=ldb.SCOPE_ONELEVEL,
+                               expression="(lDAPDisplayName=msDS-JetDBPageSize)",
+                               attrs=["cn"])
+        return len(res) == 1
+
     def join_ntdsdsa_obj(ctx):
         """return the ntdsdsa object to add"""
 
@@ -554,6 +561,17 @@ class DCJoinContext(object):
             # partially implemented 2016 support.
             domainControllerFunctionality = functional_level.dc_level_from_lp(ctx.lp)
             rec["msDS-Behavior-Version"] = str(domainControllerFunctionality)
+
+            # A RODC can't write its own nTDSDSA object later, so it
+            # advertises support for the database 32K pages optional
+            # feature (MS-ADTS 3.1.1.9.3) here at level 2025, if the
+            # schema has msDS-JetDBPageSize. A RWDC writes it at
+            # startup, see dsdb_check_and_update_fl().
+            if (ctx.RODC and
+                    domainControllerFunctionality >=
+                    samba.dsdb.DS_DOMAIN_FUNCTION_2025 and
+                    ctx.schema_has_jet_db_page_size()):
+                rec["msDS-JetDBPageSize"] = "32768"
 
         if ctx.behavior_version >= samba.dsdb.DS_DOMAIN_FUNCTION_2003:
             rec["msDS-HasDomainNCs"] = ctx.base_dn
