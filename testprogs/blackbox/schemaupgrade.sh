@@ -29,6 +29,9 @@ cleanup_output_directories()
 	if [ -d $PREFIX/2025_schema ]; then
 		rm -fr $PREFIX/2025_schema
 	fi
+	if [ -d $PREFIX/2016_schema ]; then
+		rm -fr $PREFIX/2016_schema
+	fi
 }
 
 PROVISION_OPTS="--use-ntvfs --host-ip6=::1 --host-ip=127.0.0.1"
@@ -51,6 +54,11 @@ provision_2008r2_old()
 provision_2019()
 {
 	$PYTHON $BINDIR/samba-tool domain provision $PROVISION_OPTS --domain=SAMBA --realm=w2025.samba.corp --targetdir=$PREFIX/2019_schema --base-schema=2019
+}
+
+provision_2016()
+{
+	$PYTHON $BINDIR/samba-tool domain provision $PROVISION_OPTS --domain=SAMBA --realm=w2025.samba.corp --targetdir=$PREFIX/2016_schema --base-schema=2016
 }
 
 provision_2025()
@@ -155,6 +163,41 @@ $($ldbsearch -H "$sam" -b "$schema" "$expr" dn)"
 	return 1
 }
 
+# The "2016" base schema already contains the changes of Sch88, which
+# the upgrade to 2019 (objectVersion 88) applies
+schema_upgrade_2016_2019()
+{
+	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2016_schema/private/sam.ldb --schema=2019
+}
+
+check_object_version()
+{
+	ldbsearch="ldbsearch"
+	if [ -x "$BINDIR/ldbsearch" ]; then
+		ldbsearch="$BINDIR/ldbsearch"
+	fi
+
+	sam="$PREFIX/$1_schema/private/sam.ldb"
+	schema="CN=Schema,CN=Configuration,DC=w2025,DC=samba,DC=corp"
+	out=$($ldbsearch -H "$sam" --scope=base -b "$schema" objectVersion)
+	if echo "$out" | grep -q "^objectVersion: $2\$"; then
+		return 0
+	fi
+
+	echo "Fail: expected objectVersion $2 in $1"
+	echo "$out"
+	return 1
+}
+
+# The defaultSecurityDescriptor of the samDomain and domainDNS classes
+# contains a fixed domain SID, which differs between the v1803 files
+# (used by "2016") and the v1903 files (used by "2019"). The upgrade
+# doesn't change it.
+ldapcmp_2016_2019()
+{
+	$PYTHON $BINDIR/samba-tool ldapcmp tdb://$PREFIX/2016_schema/private/sam.ldb tdb://$PREFIX/2019_schema/private/sam.ldb --two --skip-missing-dn --filter=defaultSecurityDescriptor
+}
+
 schema_upgrade_2019_2025()
 {
 	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2019_schema/private/sam.ldb --schema=2025
@@ -193,6 +236,14 @@ testit "check_schemas_same_old" ldapcmp_old
 
 # Provision with the 2019 and the 2025 schema, upgrade 2019 to 2025
 testit "provision_2019_schema" provision_2019
+
+# Upgrade 2016 to 2019, before 2019 is upgraded to 2025 below
+testit "provision_2016_schema" provision_2016
+testit "check_object_version_2016" check_object_version 2016 87
+testit "schema_upgrade_2016_2019" schema_upgrade_2016_2019
+testit "check_object_version_2016_2019" check_object_version 2016 88
+testit "check_schemas_same_2016_2019" ldapcmp_2016_2019
+
 testit "provision_2025_schema" provision_2025
 
 testit "count_2025_objects_in_2019" count_2025_objects 2019 0
