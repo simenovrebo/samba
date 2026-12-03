@@ -38,6 +38,8 @@ rm -rf $PREFIX/simple-dc-2016-schema
 testit "simple-dc-2016-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2016-schema --use-ntvfs --base-schema=2016
 rm -rf $PREFIX/simple-dc-2019-schema
 testit "simple-dc-2019-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2019-schema --use-ntvfs --base-schema=2019
+rm -rf $PREFIX/simple-dc-2025-schema
+testit "simple-dc-2025-schema" $PYTHON $BINDIR/samba-tool domain provision --server-role="dc" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-dc-2025-schema --use-ntvfs --base-schema=2025
 rm -rf $PREFIX/simple-member
 testit "simple-member" $PYTHON $BINDIR/samba-tool domain provision --server-role="member" --domain=FOO --realm=foo.example.com --targetdir=$PREFIX/simple-member --use-ntvfs
 rm -rf $PREFIX/simple-standalone
@@ -57,6 +59,7 @@ V_2012=56
 V_2012_R2=69
 V_2016=87
 V_2019=88
+V_2025=91
 
 check_baseschema()
 {
@@ -95,6 +98,7 @@ testit "$tname simple-dc-2012-schema" check_baseschema simple-dc-2012-schema $V_
 testit "$tname simple-dc-2012r2-schema" check_baseschema simple-dc-2012r2-schema $V_2012_R2
 testit "$tname simple-dc-2016-schema" check_baseschema simple-dc-2016-schema $V_2016
 testit "$tname simple-dc-2019-schema" check_baseschema simple-dc-2019-schema $V_2019
+testit "$tname simple-dc-2025-schema" check_baseschema simple-dc-2025-schema $V_2025
 
 rm -rf $PREFIX/simple-default
 rm -rf $PREFIX/simple-dc
@@ -108,5 +112,6 @@ rm -rf $PREFIX/simple-dc-2012-schema
 rm -rf $PREFIX/simple-dc-2012r2-schema
 rm -rf $PREFIX/simple-dc-2016-schema
 rm -rf $PREFIX/simple-dc-2019-schema
+rm -rf $PREFIX/simple-dc-2025-schema
 
 exit $failed

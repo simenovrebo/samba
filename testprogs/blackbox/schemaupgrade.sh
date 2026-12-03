@@ -21,6 +21,14 @@ cleanup_output_directories()
 	if [ -d $PREFIX/2008R2_schema ]; then
 		rm -fr $PREFIX/2008R2_schema
 	fi
+
+	if [ -d $PREFIX/2019_schema ]; then
+		rm -fr $PREFIX/2019_schema
+	fi
+
+	if [ -d $PREFIX/2025_schema ]; then
+		rm -fr $PREFIX/2025_schema
+	fi
 }
 
 PROVISION_OPTS="--use-ntvfs --host-ip6=::1 --host-ip=127.0.0.1"
@@ -38,6 +46,16 @@ provision_2008r2()
 provision_2008r2_old()
 {
 	$PYTHON $BINDIR/samba-tool domain provision $PROVISION_OPTS --domain=SAMBA --realm=w2008r2.samba.corp --targetdir=$PREFIX/2008R2_old_schema --base-schema=2008_R2_old
+}
+
+provision_2019()
+{
+	$PYTHON $BINDIR/samba-tool domain provision $PROVISION_OPTS --domain=SAMBA --realm=w2025.samba.corp --targetdir=$PREFIX/2019_schema --base-schema=2019
+}
+
+provision_2025()
+{
+	$PYTHON $BINDIR/samba-tool domain provision $PROVISION_OPTS --domain=SAMBA --realm=w2025.samba.corp --targetdir=$PREFIX/2025_schema --base-schema=2025
 }
 
 ldapcmp_ignore()
@@ -95,6 +113,53 @@ schema_upgrade()
 	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2008R2_schema/private/sam.ldb --schema=2012_R2
 }
 
+ldapcmp_2019_2025()
+{
+	$PYTHON $BINDIR/samba-tool ldapcmp tdb://$PREFIX/2019_schema/private/sam.ldb tdb://$PREFIX/2025_schema/private/sam.ldb --two --skip-missing-dn
+}
+
+# ldapcmp --skip-missing-dn does not notice objects that exist on only
+# one side, so look for the objects added by Sch89-Sch91 explicitly:
+# the dMSA class, the new extended right, the 32k pages optional
+# feature and the dMSA class in the appliesTo of Send-As.
+count_2025_objects()
+{
+	ldbsearch="ldbsearch"
+	if [ -x "$BINDIR/ldbsearch" ]; then
+		ldbsearch="$BINDIR/ldbsearch"
+	fi
+
+	sam="$PREFIX/$1_schema/private/sam.ldb"
+	config="CN=Configuration,DC=w2025,DC=samba,DC=corp"
+	schema="CN=Schema,$config"
+
+	# the schema partition is not part of a subtree search of the
+	# configuration partition
+	expr="(|(cn=Validated-MS-DS-JetDB-Page-Size)"
+	expr="$expr(cn=Database 32k Pages Feature)"
+	expr="$expr(&(cn=Send-As)(appliesTo=0feb936f-47b3-49f2-9386-1dedc2c23765)))"
+	out=$($ldbsearch -H "$sam" -b "$config" "$expr" dn)
+
+	expr="(cn=ms-DS-Delegated-Managed-Service-Account)"
+	out="$out
+$($ldbsearch -H "$sam" -b "$schema" "$expr" dn)"
+
+	found=$(echo "$out" | grep -c "^dn: ")
+
+	if [ "$found" -eq "$2" ]; then
+		return 0
+	fi
+
+	echo "Fail: found $found of the 2025 objects in $1, expected $2"
+	echo "$out"
+	return 1
+}
+
+schema_upgrade_2019_2025()
+{
+	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2019_schema/private/sam.ldb --schema=2025
+}
+
 schema_upgrade_old()
 {
 	$PYTHON $BINDIR/samba-tool domain schemaupgrade -H tdb://$PREFIX/2008R2_old_schema/private/sam.ldb --schema=2012_R2
@@ -125,6 +190,20 @@ testit "schema_upgrade_old" schema_upgrade_old
 
 # check that the 2 schemas are now the same, ignoring Samba bugs
 testit "check_schemas_same_old" ldapcmp_old
+
+# Provision with the 2019 and the 2025 schema, upgrade 2019 to 2025
+testit "provision_2019_schema" provision_2019
+testit "provision_2025_schema" provision_2025
+
+testit "count_2025_objects_in_2019" count_2025_objects 2019 0
+testit "count_2025_objects_in_2025" count_2025_objects 2025 4
+
+testit_expect_failure "expect_schema_differences_2019_2025" ldapcmp_2019_2025
+
+testit "schema_upgrade_2019_2025" schema_upgrade_2019_2025
+
+testit "count_2025_objects_after_upgrade" count_2025_objects 2019 4
+testit "check_schemas_same_2019_2025" ldapcmp_2019_2025
 
 cleanup_output_directories
 
