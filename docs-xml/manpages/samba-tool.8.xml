@@ -2619,6 +2619,26 @@ The <constant>--verbose</constant> includes more, probably useless, information.
 	<para>Show current directory_service configuration for the forest.</para>
 </refsect3>
 
+<refsect3>
+	<title>forest optionalfeature list [options]</title>
+	<para>List the optional features of the forest, the forest
+	functional level they require and whether they are
+	enabled.</para>
+</refsect3>
+
+<refsect3>
+	<title>forest optionalfeature enable <replaceable>FEATURE</replaceable> [options]</title>
+	<para>Enable the optional feature <replaceable>FEATURE</replaceable>,
+	given by its name or GUID, in the forest. An optional feature
+	can't be disabled again.</para>
+	<para>Samba can enable the <constant>Database 32k Pages
+	Feature</constant>, on the Domain Naming Master, when the forest
+	functional level is 2025 and all domain controllers advertise
+	32k pages. Over LDAP this needs the Manage-Optional-Features
+	right on the Partitions container, which Enterprise Admins
+	have.</para>
+</refsect3>
+
 <refsect2>
 	<title>fsmo</title>
 	<para>Manage Flexible Single Master Operations (FSMO).</para>
