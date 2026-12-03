@@ -4194,6 +4194,127 @@ const char *dsdb_dc_operatingSystemVersion(int dc_functional_level)
 	return operatingSystemVersion;
 }
 
+/*
+ * A DC at level 2025 advertises that it supports the database 32K pages
+ * optional feature in msDS-JetDBPageSize on its nTDSDSA object (MS-ADTS
+ * 3.1.1.9.3). LDB has no page size limiting the size of an object.
+ *
+ * This is checked on every start, not only when the DC level changes, and
+ * only if the schema has msDS-JetDBPageSize (Sch90 and later).
+ */
+static int dsdb_check_and_update_jet_db_page_size(struct ldb_context *ldb_ctx,
+						  int dc_level)
+{
+	TALLOC_CTX *frame = talloc_stackframe();
+	const char *attrs[] = {"msDS-JetDBPageSize", NULL};
+	struct ldb_message *schema_msg = NULL;
+	struct ldb_message *ntds_msg = NULL;
+	struct ldb_message *msg = NULL;
+	struct ldb_dn *schema_dn = NULL;
+	struct ldb_dn *ntds_dn = NULL;
+	uint32_t current;
+	uint32_t wanted = 0;
+	bool am_rodc = false;
+	int ret;
+
+	schema_dn = ldb_get_schema_basedn(ldb_ctx);
+	ret = dsdb_search_one(ldb_ctx,
+			      frame,
+			      &schema_msg,
+			      schema_dn,
+			      LDB_SCOPE_ONELEVEL,
+			      NULL,
+			      0,
+			      "(lDAPDisplayName=msDS-JetDBPageSize)");
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		ret = LDB_SUCCESS;
+		goto done;
+	}
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to look for msDS-JetDBPageSize in the "
+			"schema: %s\n",
+			ldb_errstring(ldb_ctx));
+		goto done;
+	}
+
+	ret = samdb_rodc(ldb_ctx, &am_rodc);
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to determine if this server is an RODC\n");
+		goto done;
+	}
+	if (am_rodc) {
+		/* The nTDSDSA object of an RODC is written by a RWDC */
+		goto done;
+	}
+
+	ntds_dn = samdb_ntds_settings_dn(ldb_ctx, frame);
+	if (ntds_dn == NULL) {
+		DBG_ERR("Failed to find own NTDS Settings DN\n");
+		ret = LDB_ERR_NO_SUCH_OBJECT;
+		goto done;
+	}
+
+	ret = dsdb_search_one(ldb_ctx,
+			      frame,
+			      &ntds_msg,
+			      ntds_dn,
+			      LDB_SCOPE_BASE,
+			      attrs,
+			      0,
+			      "(objectClass=*)");
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to search %s: %s\n",
+			ldb_dn_get_linearized(ntds_dn),
+			ldb_errstring(ldb_ctx));
+		goto done;
+	}
+
+	current = ldb_msg_find_attr_as_uint(ntds_msg, "msDS-JetDBPageSize", 0);
+	if (dc_level >= DS_DOMAIN_FUNCTION_2025) {
+		wanted = DS_JET_DB_PAGE_SIZE_32K;
+	}
+	if (current == wanted) {
+		ret = LDB_SUCCESS;
+		goto done;
+	}
+
+	msg = ldb_msg_new(frame);
+	if (msg == NULL) {
+		ret = ldb_oom(ldb_ctx);
+		goto done;
+	}
+	msg->dn = ntds_dn;
+
+	if (wanted == 0) {
+		/* "No value means ... Windows Server 2022 or earlier" */
+		ret = ldb_msg_add_empty(msg,
+					"msDS-JetDBPageSize",
+					LDB_FLAG_MOD_DELETE,
+					NULL);
+		if (ret != LDB_SUCCESS) {
+			goto done;
+		}
+		ret = dsdb_modify(ldb_ctx, msg, 0);
+	} else {
+		ret = samdb_msg_add_uint(
+			ldb_ctx, frame, msg, "msDS-JetDBPageSize", wanted);
+		if (ret != LDB_SUCCESS) {
+			goto done;
+		}
+		ret = dsdb_replace(ldb_ctx, msg, 0);
+	}
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to update msDS-JetDBPageSize on %s: %s\n",
+			ldb_dn_get_linearized(ntds_dn),
+			ldb_errstring(ldb_ctx));
+		goto done;
+	}
+
+done:
+	TALLOC_FREE(frame);
+	return ret;
+}
+
 int dsdb_check_and_update_fl(struct ldb_context *ldb_ctx, struct loadparm_context *lp_ctx)
 {
 	TALLOC_CTX *frame = talloc_stackframe();
@@ -4228,6 +4349,17 @@ int dsdb_check_and_update_fl(struct ldb_context *ldb_ctx, struct loadparm_contex
 			lp_dc_functional_level, db_forest_functional_level);
 		TALLOC_FREE(frame);
 		return LDB_ERR_CONSTRAINT_VIOLATION;
+	}
+
+	/*
+	 * Not advertising 32K pages only means that the optional feature can't
+	 * be enabled in the forest, so don't refuse to start because of it
+	 */
+	ret = dsdb_check_and_update_jet_db_page_size(ldb_ctx,
+						     lp_dc_functional_level);
+	if (ret != LDB_SUCCESS) {
+		DBG_WARNING("Failed to update msDS-JetDBPageSize: %s\n",
+			    ldb_strerror(ret));
 	}
 
 	/* Check if we need to update the DB */

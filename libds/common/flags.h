@@ -238,6 +238,19 @@
 
 /* wellknown GUIDs for optional directory features */
 #define DS_GUID_FEATURE_RECYCLE_BIN		      "766ddcd8-acd0-445e-f3b9-a7f9b6744f2a"
+#define DS_GUID_FEATURE_32K_PAGES		      "52982ac6-1e73-754f-ae24-73ae2775aab8"
+
+/* msDS-OptionalFeatureFlags (MS-ADTS 2.2.17) */
+#define FOREST_OPTIONAL_FEATURE			0x00000001
+#define DOMAIN_OPTIONAL_FEATURE			0x00000002
+#define DISABLABLE_OPTIONAL_FEATURE		0x00000004
+#define SERVER_OPTIONAL_FEATURE			0x00000008
+
+/*
+ * msDS-JetDBPageSize of a DC that supports the database 32K pages optional
+ * feature (MS-ADTS 3.1.1.9.3)
+ */
+#define DS_JET_DB_PAGE_SIZE_32K			32768
 
 /* GUIDs for AD schema attributes and classes */
 #define DS_GUID_SCHEMA_ATTR_DEPARTMENT                "bf96794f-0de6-11d0-a285-00aa003049e2"
