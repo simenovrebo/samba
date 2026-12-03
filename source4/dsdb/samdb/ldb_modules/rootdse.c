@@ -1279,18 +1279,100 @@ static int dsdb_find_optional_feature(struct ldb_module *module, struct ldb_cont
 	return LDB_SUCCESS;
 }
 
-static int rootdse_enable_recycle_bin(struct ldb_module *module,struct ldb_context *ldb,
-				      TALLOC_CTX *mem_ctx, struct ldb_dn *op_feature_scope_dn,
-				      struct ldb_message *op_feature_msg, struct ldb_request *parent)
+/*
+ * Add the optional feature to the msDS-EnabledFeature attribute of our
+ * nTDSDSA object (the server-wide scope) and of the scope it is enabled in
+ * (MS-ADTS 3.1.1.9)
+ */
+static int rootdse_add_enabled_feature(struct ldb_module *module,
+				       struct ldb_dn *op_feature_scope_dn,
+				       struct ldb_message *op_feature_msg,
+				       struct ldb_request *parent)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	TALLOC_CTX *tmp_ctx = NULL;
+	struct ldb_dn *ntds_settings_dn = NULL;
+	struct ldb_message *msg = NULL;
+	const char *dn_str = NULL;
+	const char *errstr = NULL;
+	int ret;
+
+	tmp_ctx = talloc_new(parent);
+	if (tmp_ctx == NULL) {
+		return ldb_module_oom(module);
+	}
+
+	ntds_settings_dn = samdb_ntds_settings_dn(ldb, tmp_ctx);
+	if (ntds_settings_dn == NULL) {
+		ret = ldb_error(ldb,
+				LDB_ERR_OPERATIONS_ERROR,
+				"Failed to find NTDS settings DN");
+		goto done;
+	}
+
+	ntds_settings_dn = ldb_dn_copy(tmp_ctx, ntds_settings_dn);
+	if (ntds_settings_dn == NULL) {
+		ret = ldb_error(ldb,
+				LDB_ERR_OPERATIONS_ERROR,
+				"Failed to copy NTDS settings DN");
+		goto done;
+	}
+
+	msg = ldb_msg_new(tmp_ctx);
+	if (msg == NULL) {
+		ret = ldb_module_oom(module);
+		goto done;
+	}
+	msg->dn = ntds_settings_dn;
+
+	ret = ldb_msg_add_linearized_dn(msg,
+					"msDS-EnabledFeature",
+					op_feature_msg->dn);
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+	msg->elements[0].flags = LDB_FLAG_MOD_ADD;
+
+	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
+	if (ret != LDB_SUCCESS) {
+		goto failed;
+	}
+
+	msg->dn = op_feature_scope_dn;
+	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
+	if (ret != LDB_SUCCESS) {
+		goto failed;
+	}
+
+	goto done;
+
+failed:
+	dn_str = ldb_dn_get_linearized(msg->dn);
+	errstr = ldb_errstring(ldb);
+	ldb_asprintf_errstring(ldb,
+			       "rootdse_add_enabled_feature: Failed to "
+			       "modify object %s - %s",
+			       dn_str,
+			       errstr);
+
+done:
+	TALLOC_FREE(tmp_ctx);
+	return ret;
+}
+
+static int rootdse_enable_recycle_bin(struct ldb_module *module,
+				      struct ldb_context *ldb,
+				      TALLOC_CTX *mem_ctx,
+				      struct ldb_dn *op_feature_scope_dn,
+				      struct ldb_message *op_feature_msg,
+				      struct ldb_request *parent)
 {
 	int ret;
 	const int forest_func_level = dsdb_forest_functional_level(ldb);
-	struct ldb_dn *ntds_settings_dn;
-	TALLOC_CTX *tmp_ctx;
-	unsigned int el_count = 0;
-	struct ldb_message *msg;
 
-	ret = ldb_msg_find_attr_as_int(op_feature_msg, "msDS-RequiredForestBehaviorVersion", 0);
+	ret = ldb_msg_find_attr_as_int(op_feature_msg,
+				       "msDS-RequiredForestBehaviorVersion",
+				       0);
 	if (forest_func_level < ret) {
 		ldb_asprintf_errstring(
 			ldb,
@@ -1300,51 +1382,10 @@ static int rootdse_enable_recycle_bin(struct ldb_module *module,struct ldb_conte
 		return LDB_ERR_UNWILLING_TO_PERFORM;
 	}
 
-	tmp_ctx = talloc_new(mem_ctx);
-	ntds_settings_dn = samdb_ntds_settings_dn(ldb, tmp_ctx);
-	if (!ntds_settings_dn) {
-		talloc_free(tmp_ctx);
-		return ldb_error(ldb, LDB_ERR_OPERATIONS_ERROR, "Failed to find NTDS settings DN");
-	}
-
-	ntds_settings_dn = ldb_dn_copy(tmp_ctx, ntds_settings_dn);
-	if (!ntds_settings_dn) {
-		talloc_free(tmp_ctx);
-		return ldb_error(ldb, LDB_ERR_OPERATIONS_ERROR, "Failed to copy NTDS settings DN");
-	}
-
-	msg = ldb_msg_new(tmp_ctx);
-	if (msg == NULL) {
-		talloc_free(tmp_ctx);
-		return ldb_module_oom(module);
-	}
-	msg->dn = ntds_settings_dn;
-
-	ldb_msg_add_linearized_dn(msg, "msDS-EnabledFeature", op_feature_msg->dn);
-	msg->elements[el_count++].flags = LDB_FLAG_MOD_ADD;
-
-	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
-	if (ret != LDB_SUCCESS) {
-		ldb_asprintf_errstring(ldb,
-				       "rootdse_enable_recycle_bin: Failed to modify object %s - %s",
-				       ldb_dn_get_linearized(ntds_settings_dn),
-				       ldb_errstring(ldb));
-		talloc_free(tmp_ctx);
-		return ret;
-	}
-
-	msg->dn = op_feature_scope_dn;
-	ret = dsdb_module_modify(module, msg, DSDB_FLAG_NEXT_MODULE, parent);
-	if (ret != LDB_SUCCESS) {
-		ldb_asprintf_errstring(ldb,
-				       "rootdse_enable_recycle_bin: Failed to modify object %s - %s",
-				       ldb_dn_get_linearized(op_feature_scope_dn),
-				       ldb_errstring(ldb));
-		talloc_free(tmp_ctx);
-		return ret;
-	}
-
-	return LDB_SUCCESS;
+	return rootdse_add_enabled_feature(module,
+					   op_feature_scope_dn,
+					   op_feature_msg,
+					   parent);
 }
 
 static int rootdse_enableoptionalfeature(struct ldb_module *module, struct ldb_request *req)
