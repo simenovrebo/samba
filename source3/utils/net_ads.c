@@ -180,6 +180,9 @@ static int net_ads_cldap_netlogon_json
 		       "Runs on Windows 2016 or later",
 		       reply->server_type & NBT_SERVER_DS_10);
 	tjson_add_bool(flagsobj,
+		       "Runs on Windows 2025 or later",
+		       reply->server_type & NBT_SERVER_DS_13);
+	tjson_add_bool(flagsobj,
 		       "Has a DNS name",
 		       reply->server_type & NBT_SERVER_HAS_DNS_NAME);
 	tjson_add_bool(flagsobj,
@@ -285,6 +288,7 @@ static int net_ads_cldap_netlogon(struct net_context *c, ADS_STRUCT *ads)
 		   "\tRuns on Windows 2012 or later:              %s\n"
 		   "\tRuns on Windows 2012R2 or later:            %s\n"
 		   "\tRuns on Windows 2016 or later:              %s\n"
+		   "\tRuns on Windows 2025 or later:              %s\n"
 		   "\tHas a DNS name:                             %s\n"
 		   "\tIs a default NC:                            %s\n"
 		   "\tIs the forest root:                         %s\n"),
@@ -304,6 +308,7 @@ static int net_ads_cldap_netlogon(struct net_context *c, ADS_STRUCT *ads)
 		   (reply.server_type & NBT_SERVER_DS_8) ? _("yes") : _("no"),
 		   (reply.server_type & NBT_SERVER_DS_9) ? _("yes") : _("no"),
 		   (reply.server_type & NBT_SERVER_DS_10) ? _("yes") : _("no"),
+		   (reply.server_type & NBT_SERVER_DS_13) ? _("yes") : _("no"),
 		   (reply.server_type & NBT_SERVER_HAS_DNS_NAME) ? _("yes") : _("no"),
 		   (reply.server_type & NBT_SERVER_IS_DEFAULT_NC) ? _("yes") : _("no"),
 		   (reply.server_type & NBT_SERVER_FOREST_ROOT) ? _("yes") : _("no"));

@@ -108,8 +108,10 @@ static char *dsdcinfo_flags_str(TALLOC_CTX *mem_ctx, uint32_t flags)
 				       "DS_DIRECTORY_SERVICE_10_REQUIRED ");
 	if (flags & 0x01000000)
 		talloc_asprintf_addbuf(&s, "0x01000000 ");
-	if (flags & 0x02000000)
-		talloc_asprintf_addbuf(&s, "0x02000000 ");
+	if (flags & DS_DIRECTORY_SERVICE_13_REQUIRED) {
+		talloc_asprintf_addbuf(&s,
+				       "DS_DIRECTORY_SERVICE_13_REQUIRED ");
+	}
 	if (flags & 0x04000000)
 		talloc_asprintf_addbuf(&s, "0x04000000 ");
 	if (flags & 0x08000000)
