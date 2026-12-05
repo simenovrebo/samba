@@ -41,6 +41,10 @@ from samba.netcmd import CommandError
 from samba.netcmd.fsmo import get_fsmo_roleowner
 from samba.colour import c_RED, c_DARK_YELLOW, c_DARK_CYAN, c_DARK_GREEN
 
+# MS-ADTS 3.1.1.9.1
+RECYCLE_BIN_FEATURE_GUID = "766ddcd8-acd0-445e-f3b9-a7f9b6744f2a"
+
+
 def dump_attr_values(vals):
     """Stringify a value list, using utf-8 if possible (which some tests
     want), or the python bytes representation otherwise (with leading
@@ -134,6 +138,7 @@ class dbcheck(object):
         self.schema_dn = samdb.get_schema_basedn()
         self.rid_dn = ldb.Dn(samdb, "CN=RID Manager$,CN=System," + samdb.domain_dn())
         self.ntds_dsa = ldb.Dn(samdb, samdb.get_dsServiceName())
+        self.recycle_bin_enabled = self.is_recycle_bin_enabled()
         self.class_schemaIDGUID = {}
         self.wellknown_sds = get_wellknown_sds(self.samdb)
         # Rather than asking once whether to fix all gplinks, we ask
@@ -1344,6 +1349,34 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
 
         return (missing_forward_links, error_count)
 
+    def is_recycle_bin_enabled(self):
+        """The Recycle Bin is forest-wide, so it is enabled if
+        CN=Partitions has it in msDS-EnabledFeature (MS-ADTS 3.1.1.9)"""
+        res = self.samdb.search(base=self.naming_dn, scope=ldb.SCOPE_BASE,
+                                attrs=["msDS-EnabledFeature"])
+        for val in res[0].get("msDS-EnabledFeature", []):
+            feature = self.samdb.search(base=str(val), scope=ldb.SCOPE_BASE,
+                                        attrs=["msDS-OptionalFeatureGUID"])
+            guid = feature[0].get("msDS-OptionalFeatureGUID", idx=0)
+            if guid is None:
+                continue
+            guid = str(ndr_unpack(misc.GUID, guid))
+            if guid == RECYCLE_BIN_FEATURE_GUID:
+                return True
+        return False
+
+    def is_deleted_object(self, dn):
+        """A deleted-object, which keeps its links while the Recycle Bin
+        is enabled, unlike a tombstone or recycled-object (MS-ADTS
+        3.1.1.5.5.1.2)"""
+        if not self.recycle_bin_enabled:
+            return False
+        res = self.samdb.search(base=dn, scope=ldb.SCOPE_BASE,
+                                attrs=["isRecycled"],
+                                controls=["show_recycled:1"])
+        is_recycled = res[0].get("isRecycled", idx=0)
+        return is_recycled is None or str(is_recycled).upper() != "TRUE"
+
     def check_dn(self, obj, attrname, syntax_oid):
         """check a DN attribute for correctness"""
         error_count = 0
@@ -1456,17 +1489,28 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
             is_deleted = 'isDeleted' in obj and str(obj['isDeleted'][0]).upper() == 'TRUE'
             target_is_deleted = 'isDeleted' in res[0] and str(res[0]['isDeleted'][0]).upper() == 'TRUE'
 
-            if is_deleted and obj.dn not in self.deleted_objects_containers and linkID:
+            if (is_deleted and
+                    obj.dn not in self.deleted_objects_containers and
+                    linkID and
+                    not self.is_deleted_object(obj.dn)):
                 # A fully deleted object should not have any linked
                 # attributes. (MS-ADTS 3.1.1.5.5.1.1 Tombstone
                 # Requirements and 3.1.1.5.5.1.3 Recycled-Object
-                # Requirements)
+                # Requirements). A deleted-object, with the Recycle
+                # Bin enabled, keeps them (MS-ADTS 3.1.1.5.5.1.2).
                 self.err_undead_linked_attribute(obj, attrname, val)
                 error_count += 1
                 continue
-            elif target_is_deleted and not self.is_deleted_objects_dn(dsdb_dn) and linkID:
+            elif (target_is_deleted and
+                    not self.is_deleted_objects_dn(dsdb_dn) and
+                    linkID and
+                    not (is_deleted and
+                         self.is_deleted_object(obj.dn) and
+                         self.is_deleted_object(res[0].dn))):
                 # the target DN is not allowed to be deleted, unless the target DN is the
-                # special Deleted Objects container
+                # special Deleted Objects container, or both are
+                # deleted-objects, which keep their links between them
+                # for undeletion with the Recycle Bin enabled
                 error_count += 1
                 local_usn = dsdb_dn.dn.get_extended_component("RMD_LOCAL_USN")
                 if local_usn:
