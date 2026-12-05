@@ -246,6 +246,33 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
         self.assertEqual(str(res[0]["description"][0]),
                          "kept in the recycle bin")
 
+        group = f"CN=rbundelgroup,CN=Users,{self.samdb.domain_dn()}"
+        self.samdb.add({"dn": group,
+                        "objectclass": "group",
+                        "sAMAccountName": "rbundelgroup",
+                        "adminCount": "1"})
+        self.samdb.add_remove_group_members("rbundelgroup", ["rbundel"],
+                                            add_members_operation=True)
+        res = self.samdb.search(base=group, scope=ldb.SCOPE_BASE,
+                                attrs=["objectGUID"])
+        guid = str(ndr_unpack(misc.GUID, res[0]["objectGUID"][0]))
+        self.samdb.delete(group)
+        res = self.find_deleted(self.samdb, guid, ["show_deleted:1"])
+
+        msg = ldb.Message()
+        msg.dn = res[0].dn
+        msg["isDeleted"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE,
+                                              "isDeleted")
+        msg["distinguishedName"] = ldb.MessageElement(
+            [group], ldb.FLAG_MOD_REPLACE, "distinguishedName")
+        self.samdb.modify(msg, ["show_deleted:1"])
+
+        res = self.samdb.search(base=group, scope=ldb.SCOPE_BASE,
+                                attrs=["adminCount", "member"])
+        self.assertEqual(str(res[0]["adminCount"][0]), "1")
+        self.assertEqual([str(ldb.Dn(self.samdb, str(m))).lower()
+                          for m in res[0]["member"]], [user.lower()])
+
     def test_4_dbcheck_deleted_object_links(self):
         """Deleted-objects keep their links between them, which dbcheck
         must not report"""
