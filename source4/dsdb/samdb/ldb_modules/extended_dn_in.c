@@ -755,6 +755,33 @@ static int extended_dn_in_fix(struct ldb_module *module, struct ldb_request *req
 
 static int extended_dn_in_search(struct ldb_module *module, struct ldb_request *req)
 {
+	bool show_links;
+	bool reveal;
+	bool hide;
+	int ret;
+
+	/*
+	 * Link values to and from deleted-objects are only visible to a
+	 * search that asks for them (MS-ADTS 3.1.1.3.4.1.25). The
+	 * show_deleted module hides them from the searches marked here,
+	 * and not from the ones the modules below us make.
+	 */
+	show_links = dsdb_request_has_control(
+		req, LDB_CONTROL_SHOW_DEACTIVATED_LINK_OID);
+	reveal = dsdb_request_has_control(req, LDB_CONTROL_REVEAL_INTERNALS);
+	hide = dsdb_request_has_control(
+		req, DSDB_CONTROL_HIDE_DEACTIVATED_LINKS_OID);
+	if (!show_links && !reveal && !hide) {
+		ret = ldb_request_add_control(
+			req,
+			DSDB_CONTROL_HIDE_DEACTIVATED_LINKS_OID,
+			false,
+			NULL);
+		if (ret != LDB_SUCCESS) {
+			return ret;
+		}
+	}
+
 	return extended_dn_in_fix(module, req, req->op.search.base);
 }
 

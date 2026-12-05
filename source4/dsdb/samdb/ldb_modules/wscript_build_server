@@ -235,7 +235,7 @@ bld.SAMBA_MODULE('ldb_show_deleted',
 	init_function='ldb_show_deleted_module_init',
 	module_init_name='ldb_init_module',
 	internal_module=False,
-	deps='talloc samba-util DSDB_MODULE_HELPERS'
+	deps='talloc samba-util samdb DSDB_MODULE_HELPERS'
 	)
 
 

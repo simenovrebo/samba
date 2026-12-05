@@ -273,6 +273,14 @@ struct dsdb_control_calculated_default_sd {
 /* struct gmsa_update */
 
 /*
+ * Added by the extended_dn_in module to a search that did not ask for
+ * LDAP_SERVER_SHOW_DEACTIVATED_LINK_OID, to tell the show_deleted module
+ * to hide the link values to and from deleted-objects. Searches that
+ * modules make below extended_dn_in see them.
+ */
+#define DSDB_CONTROL_HIDE_DEACTIVATED_LINKS_OID "1.3.6.1.4.1.7165.4.3.40"
+
+/*
  * KDC is running ResetSmartCardAccountPassword behaviour, the password needs to be made random
  */
 #define DSDB_CONTROL_PASSWORD_KDC_RESET_SMARTCARD_ACCOUNT_PASSWORD "1.3.6.1.4.1.7165.4.3.39"
