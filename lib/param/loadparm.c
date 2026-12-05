@@ -3287,6 +3287,8 @@ struct loadparm_context *loadparm_init(TALLOC_CTX *mem_ctx)
 				  "acl claims evaluation",
 				  "AD DC only");
 
+	lpcfg_do_global_parameter(lp_ctx, "ad dc value limit", "no");
+
 	lpcfg_do_global_parameter(lp_ctx,
 				  "server smb encryption over quic",
 				  "yes");

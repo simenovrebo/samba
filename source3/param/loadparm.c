@@ -1037,6 +1037,8 @@ void loadparm_s3_init_globals(struct loadparm_context *lp_ctx,
 
 	Globals.acl_claims_evaluation = ACL_CLAIMS_EVALUATION_AD_DC_ONLY;
 
+	Globals.ad_dc_value_limit = AD_DC_VALUE_LIMIT_NO;
+
 	Globals.server_smb_encryption_over_quic = true;
 	Globals.client_smb_encryption_over_quic = true;
 

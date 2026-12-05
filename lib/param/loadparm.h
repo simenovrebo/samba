@@ -274,6 +274,14 @@ enum acl_claims_evaluation {
 	ACL_CLAIMS_EVALUATION_AD_DC_ONLY,
 	ACL_CLAIMS_EVALUATION_NEVER
 };
+/* Windows-like limit on the values of an object on the AD DC */
+enum ad_dc_value_limit {
+	AD_DC_VALUE_LIMIT_NO,
+	AD_DC_VALUE_LIMIT_8K,
+	AD_DC_VALUE_LIMIT_32K,
+	AD_DC_VALUE_LIMIT_AUTO
+};
+
 /* WSP backend options */
 enum wsp_backend_options {
 	WSP_BACKEND_NONE,

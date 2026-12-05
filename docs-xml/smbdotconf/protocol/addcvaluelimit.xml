@@ -1,0 +1,56 @@
+<samba:parameter name="ad dc value limit"
+                 context="G"
+                 type="enum"
+                 enumlist="enum_ad_dc_value_limit"
+                 xmlns:samba="http://www.samba.org/samba/DTD/samba-doc">
+<description>
+    <para>This option makes the AD DC refuse writes that make an
+    object hold more values than a Windows domain controller can
+    store, with <constant>LDAP_ADMIN_LIMIT_EXCEEDED</constant>, as
+    Windows does.</para>
+
+    <para>A Windows domain controller stores an object in one
+    database page, so an object can hold only about 1200 values (8k
+    pages) or about 3200 values (with the database 32k pages optional
+    feature) in its non-linked multi-valued attributes, almost
+    independent of the length of the values. Samba has no such limit.
+    An object that a Samba DC accepts beyond it can't be replicated to
+    a Windows DC: inbound replication of the whole partition on the
+    Windows DC then fails with
+    <constant>ERROR_DS_MAX_OBJ_SIZE_EXCEEDED</constant> until the
+    object is made smaller.</para>
+
+    <para>Possible values are:</para>
+    <itemizedlist>
+	<listitem>
+	    <para><constant>no</constant>: No limit.</para>
+	</listitem>
+	<listitem>
+	    <para><constant>8k</constant>: At most 1200 values in the
+	    non-linked multi-valued attributes of an object.</para>
+	</listitem>
+	<listitem>
+	    <para><constant>32k</constant>: At most 3200 values.</para>
+	</listitem>
+	<listitem>
+	    <para><constant>auto</constant>: The limit of
+	    <constant>32k</constant> when the database 32k pages optional
+	    feature is enabled in the forest, otherwise the limit of
+	    <constant>8k</constant>.</para>
+	</listitem>
+    </itemizedlist>
+
+    <para>The limits are slightly below those of Windows, which also
+    depend on the other attributes of the object. Only writes to this
+    DC that add values to an object are refused. Replication, and
+    writes that don't make an object larger, are not affected, so an
+    object that is already beyond the limit can still be made
+    smaller.</para>
+
+    <para>Set this to <constant>auto</constant> on all Samba DCs in a
+    domain that also has Windows domain controllers.</para>
+</description>
+
+<value type="default">no</value>
+<value type="example">auto</value>
+</samba:parameter>

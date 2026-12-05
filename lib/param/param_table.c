@@ -473,6 +473,14 @@ static const struct enum_list enum_ad_functional_level[] = {
 	{-1, NULL}
 };
 
+static const struct enum_list enum_ad_dc_value_limit[] = {
+	{AD_DC_VALUE_LIMIT_NO, "no"},
+	{AD_DC_VALUE_LIMIT_8K, "8k"},
+	{AD_DC_VALUE_LIMIT_32K, "32k"},
+	{AD_DC_VALUE_LIMIT_AUTO, "auto"},
+	{-1, NULL}
+};
+
 static const struct enum_list enum_acl_claims_evaluation[] = {
 	{ACL_CLAIMS_EVALUATION_AD_DC_ONLY, "AD DC only"},
 	{ACL_CLAIMS_EVALUATION_NEVER, "never"},
