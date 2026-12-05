@@ -2438,6 +2438,14 @@ if 'WITH_SYSTEMD_USERDB' in config_hash:
 
 
 
+# Check the database of the RODC before it is demoted: the demote removes
+# its own nTDSDSA object, and dbcheck can't run without it.
+plantestsuite("samba4.blackbox.dbcheck(rodc)", "rodc:local",
+              ["PYTHON=%s" % python,
+               os.path.join(bbdir, "dbcheck.sh"),
+               '$PREFIX/provision',
+               configuration])
+
 # Demote the vampire DC, it must be the last test each DC, before the dbcheck
 for env in ['vampire_dc', 'promoted_dc', 'rodc']:
     planoldpythontestsuite(env, "samba.tests.samba_tool.demote",
