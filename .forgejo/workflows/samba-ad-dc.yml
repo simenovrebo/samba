@@ -30,6 +30,8 @@ jobs:
         samba.tests.getdcname
         samba.tests.dsdb_optional_features
         samba.tests.dsdb_value_limit
+        samba4.tombstone_reanimation.python
+        samba4.deletetest.python
     steps:
       - name: Host info
         run: |
