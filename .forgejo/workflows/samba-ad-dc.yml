@@ -36,6 +36,7 @@ jobs:
         samba4.blackbox.dbcheck-links
         samba4.ldap.linked_attributes.python
         samba.tests.uptodateness
+        samba4.blackbox.dbcheck[(]rodc[)]
     steps:
       - name: Host info
         run: |
