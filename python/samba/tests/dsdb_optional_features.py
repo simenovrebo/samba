@@ -24,6 +24,8 @@ import tempfile
 
 import ldb
 from samba import auth, dsdb
+from samba.dcerpc import misc
+from samba.ndr import ndr_unpack
 from samba.auth import system_session
 from samba.credentials import Credentials
 from samba.param import LoadParm
@@ -146,6 +148,81 @@ class RecycleBinForestLevelTests(OptionalFeatureTestBase):
                                  ldb.ERR_UNWILLING_TO_PERFORM,
                                  "Forest functional level must be at least")
         self.assertEqual(self.enabled_features(self.partitions_dn()), [])
+
+
+class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
+    """The Recycle Bin enabled on another DC, which sets it only on
+    CN=Partitions and its own nTDSDSA object (MS-ADTS 3.1.1.9.1), not on
+    ours
+
+    The tests run in the order of their names and build on each
+    other, as the feature can't be disabled once it is enabled.
+    """
+
+    provision_args = "--function-level=2008_R2"
+
+    def enable_elsewhere(self, samdb):
+        self.enable(self.partitions_dn(), RECYCLE_BIN_GUID)
+        msg = ldb.Message()
+        msg.dn = ldb.Dn(samdb, samdb.get_dsServiceName())
+        msg["msDS-EnabledFeature"] = ldb.MessageElement(
+            [], ldb.FLAG_MOD_DELETE, "msDS-EnabledFeature")
+        samdb.modify(msg, controls=["relax:0"])
+        self.assertEqual(self.enabled_features(msg.dn), [])
+
+    def add_and_delete(self, samdb, name):
+        dn = f"CN={name},CN=Users,{samdb.domain_dn()}"
+        samdb.add({"dn": dn,
+                   "objectclass": "user",
+                   "sAMAccountName": name,
+                   "description": "kept in the recycle bin"})
+        res = samdb.search(base=dn, scope=ldb.SCOPE_BASE,
+                           attrs=["objectGUID"])
+        guid = str(ndr_unpack(misc.GUID, res[0]["objectGUID"][0]))
+        samdb.delete(dn)
+        return guid
+
+    def find_deleted(self, samdb, guid, controls):
+        res = samdb.search(base=samdb.domain_dn(),
+                           scope=ldb.SCOPE_SUBTREE,
+                           expression=f"(objectGUID={guid})",
+                           attrs=["isDeleted", "isRecycled",
+                                  "description", "msDS-LastKnownRDN"],
+                           controls=controls)
+        return res
+
+    def test_1_open_connection(self):
+        """A connection opened before the feature was enabled sees it
+        in its next transaction"""
+        samdb = self.samdb
+        old = self.add_and_delete(samdb, "rbold")
+        res = self.find_deleted(samdb, old, ["show_deleted:1"])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(str(res[0]["isRecycled"][0]), "TRUE")
+
+        self.samdb = self.connect()
+        self.enable_elsewhere(self.samdb)
+
+        new = self.add_and_delete(samdb, "rbnew")
+        res = self.find_deleted(samdb, new, ["show_deleted:1"])
+        self.assertEqual(len(res), 1)
+        self.assertNotIn("isRecycled", res[0])
+
+        # The recycled object is now hidden without show_recycled
+        res = self.find_deleted(samdb, old, ["show_deleted:1"])
+        self.assertEqual(len(res), 0)
+        res = self.find_deleted(samdb, old, ["show_recycled:1"])
+        self.assertEqual(len(res), 1)
+
+    def test_2_delete_keeps_attributes(self):
+        guid = self.add_and_delete(self.samdb, "rbuser")
+        res = self.find_deleted(self.samdb, guid, ["show_deleted:1"])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(str(res[0]["isDeleted"][0]), "TRUE")
+        self.assertNotIn("isRecycled", res[0])
+        self.assertEqual(str(res[0]["description"][0]),
+                         "kept in the recycle bin")
+        self.assertEqual(str(res[0]["msDS-LastKnownRDN"][0]), "rbuser")
 
 
 class Database32kPagesTests(OptionalFeatureTestBase):
