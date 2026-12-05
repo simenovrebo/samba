@@ -2122,6 +2122,7 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
         return found
 
     def err_replmetadata_zero_invocationid(self, dn, attr, repl_meta_data):
+        """Returns the new replPropertyMetaData if it was written"""
         repl = ndr_unpack(drsblobs.replPropertyMetaDataBlob,
                           repl_meta_data)
         ctr = repl.ctr
@@ -2148,7 +2149,7 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
             if not self.confirm_all('Fix %s on %s by setting originating_invocation_id on some elements to our invocationID %s?'
                                     % (attr, dn, self.samdb.get_invocation_id()), 'fix_replmetadata_zero_invocationid'):
                 self.report('Not fixing zero originating_invocation_id in %s on %s\n' % (attr, dn))
-                return
+                return None
 
             nmsg = ldb.Message()
             nmsg.dn = dn
@@ -2157,6 +2158,9 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
                                      "local_oid:1.3.6.1.4.1.7165.4.3.14:0"],
                               "Failed to fix attribute %s" % attr):
                 self.report("Fixed attribute '%s' of '%s'\n" % (attr, dn))
+                return replBlob
+
+        return None
 
     def err_replmetadata_unknown_attid(self, dn, attr, repl_meta_data):
         repl = ndr_unpack(drsblobs.replPropertyMetaDataBlob,
@@ -2787,15 +2791,21 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
                     object_rdn_val = str(obj[attrname][0])
 
             if attrname.lower() == 'replpropertymetadata':
-                if self.has_replmetadata_zero_invocationid(dn, obj[attrname][0]):
+                repl_meta_data = obj[attrname][0]
+                if self.has_replmetadata_zero_invocationid(dn, repl_meta_data):
                     error_count += 1
-                    self.err_replmetadata_zero_invocationid(dn, attrname, obj[attrname][0])
+                    fixed = self.err_replmetadata_zero_invocationid(
+                        dn, attrname, repl_meta_data)
                     # We don't continue, as we may also have other fixes for this attribute
-                    # based on what other attributes we see.
+                    # based on what other attributes we see. They
+                    # have to start from what we just wrote, or they
+                    # would write the zero invocationID back.
+                    if fixed is not None:
+                        repl_meta_data = fixed
 
                 try:
                     (set_attrs_from_md, list_attid_from_md, wrong_attids) \
-                        = self.process_metadata(dn, obj[attrname][0])
+                        = self.process_metadata(dn, repl_meta_data)
                 except KeyError:
                     error_count += 1
                     self.err_replmetadata_unknown_attid(dn, attrname, obj[attrname])
@@ -2805,7 +2815,8 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
                    or len(wrong_attids) > 0 \
                    or sorted(list_attid_from_md) != list_attid_from_md:
                     error_count += 1
-                    self.err_replmetadata_incorrect_attid(dn, attrname, obj[attrname][0], wrong_attids)
+                    self.err_replmetadata_incorrect_attid(
+                        dn, attrname, repl_meta_data, wrong_attids)
 
                 else:
                     # Here we check that the first attid is 0
