@@ -34,6 +34,7 @@ jobs:
         samba4.deletetest.python
         samba4.blackbox.dbcheck[.]
         samba4.blackbox.dbcheck-links
+        samba4.ldap.linked_attributes.python
     steps:
       - name: Host info
         run: |
