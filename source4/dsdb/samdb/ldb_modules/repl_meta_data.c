@@ -6882,6 +6882,98 @@ create_la_entry(struct replmd_private *replmd_private,
  * applied at the end of the transaction. We also check that each linked
  * attribute is valid, i.e. source and target objects are known.
  */
+/*
+ * The Recycle Bin is enabled by a link on CN=Partitions, and replicated
+ * links are only applied at the end of the transaction
+ * (replmd_prepare_commit()). A join replicates all partitions in one
+ * transaction, so take note of it when we receive it: otherwise the
+ * deleted-objects replicated after it are turned into recycled-objects
+ * by replmd_replicated_apply_isDeleted(), as our own originating
+ * changes, which would then replicate out to the other DCs.
+ */
+static int replmd_note_replicated_recyclebin(struct ldb_module *module,
+					     TALLOC_CTX *mem_ctx,
+					     struct la_entry *la_entry,
+					     struct ldb_dn *src_dn,
+					     const struct dsdb_attribute *attr)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	void *private_data = ldb_module_get_private(module);
+	struct replmd_private *replmd_private = NULL;
+	struct drsuapi_DsReplicaLinkedAttribute *la = la_entry->la;
+	const struct dsdb_schema *schema = NULL;
+	struct dsdb_dn *tgt_dsdb_dn = NULL;
+	struct ldb_dn *partitions_dn = NULL;
+	struct ldb_result *res = NULL;
+	struct GUID feature_guid = {};
+	struct GUID recyclebin_guid = {};
+	static const char *const attrs[] = {"msDS-OptionalFeatureGUID", NULL};
+	WERROR status;
+	NTSTATUS ntstatus;
+	int ret;
+
+	replmd_private = talloc_get_type_abort(private_data,
+					       struct replmd_private);
+
+	if (ldb_attr_cmp(attr->lDAPDisplayName, "msDS-EnabledFeature") != 0) {
+		return LDB_SUCCESS;
+	}
+	if (!(la->flags & DRSUAPI_DS_LINKED_ATTRIBUTE_FLAG_ACTIVE)) {
+		return LDB_SUCCESS;
+	}
+	if (replmd_private->recyclebin_state_known &&
+	    replmd_private->recyclebin_enabled)
+	{
+		return LDB_SUCCESS;
+	}
+
+	partitions_dn = samdb_partitions_dn(ldb, mem_ctx);
+	if (partitions_dn == NULL) {
+		return ldb_module_oom(module);
+	}
+	if (ldb_dn_compare(src_dn, partitions_dn) != 0) {
+		return LDB_SUCCESS;
+	}
+
+	schema = dsdb_get_schema(ldb, mem_ctx);
+	status = dsdb_dn_la_from_blob(
+		ldb, attr, schema, mem_ctx, la->value.blob, &tgt_dsdb_dn);
+	if (!W_ERROR_IS_OK(status)) {
+		return ldb_operr(ldb);
+	}
+
+	ret = dsdb_module_search_dn(module,
+				    mem_ctx,
+				    &res,
+				    tgt_dsdb_dn->dn,
+				    attrs,
+				    DSDB_FLAG_NEXT_MODULE,
+				    NULL);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		/* replmd_verify_link_target() deals with this */
+		return LDB_SUCCESS;
+	}
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+
+	feature_guid = samdb_result_guid(res->msgs[0],
+					 "msDS-OptionalFeatureGUID");
+	ntstatus = GUID_from_string(DS_GUID_FEATURE_RECYCLE_BIN,
+				    &recyclebin_guid);
+	if (!NT_STATUS_IS_OK(ntstatus)) {
+		return ldb_operr(ldb);
+	}
+
+	if (GUID_equal(&feature_guid, &recyclebin_guid)) {
+		/* It can't be disabled again */
+		replmd_private->recyclebin_enabled = true;
+		replmd_private->recyclebin_state_known = true;
+	}
+
+	return LDB_SUCCESS;
+}
+
 static int replmd_store_linked_attributes(struct replmd_replicated_request *ar)
 {
 	int ret = LDB_SUCCESS;
@@ -6953,6 +7045,12 @@ static int replmd_store_linked_attributes(struct replmd_replicated_request *ar)
 
 		ret = replmd_verify_link_target(ar, tmp_ctx, la_entry,
 						src_msg->dn, attr);
+		if (ret != LDB_SUCCESS) {
+			break;
+		}
+
+		ret = replmd_note_replicated_recyclebin(
+			module, tmp_ctx, la_entry, src_msg->dn, attr);
 		if (ret != LDB_SUCCESS) {
 			break;
 		}
