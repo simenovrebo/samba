@@ -37,6 +37,8 @@
 #include "ldb_module.h"
 #include "dsdb/samdb/samdb.h"
 #include "dsdb/samdb/ldb_modules/util.h"
+#include "param/param.h"
+#include "lib/param/loadparm.h"
 
 #undef strcasecmp
 
@@ -50,6 +52,11 @@ struct oc_context {
 
 	struct ldb_reply *search_res;
 	struct ldb_reply *mod_ares;
+
+	/* "ad dc value limit": 0 means no limit */
+	unsigned int value_limit;
+	/* the values the object had before a modify */
+	unsigned int values_before;
 };
 
 static struct oc_context *oc_init_context(struct ldb_module *module,
@@ -74,6 +81,184 @@ static struct oc_context *oc_init_context(struct ldb_module *module,
 }
 
 static int oc_op_callback(struct ldb_request *req, struct ldb_reply *ares);
+
+/*
+ * A Windows DC stores an object in one database page, so it holds only
+ * about 1200 (8k pages) or 3200 (32k pages) values in the non-linked
+ * multi-valued attributes of an object, almost independent of their
+ * length. Beyond that Windows refuses originating writes with
+ * LDAP_ADMIN_LIMIT_EXCEEDED, and inbound replication of such an object
+ * fails with ERROR_DS_MAX_OBJ_SIZE_EXCEEDED. Our limits are slightly
+ * below the ones measured against Windows Server 2025 (3226 values with
+ * 32k pages).
+ */
+#define OC_VALUE_LIMIT_8K 1200
+#define OC_VALUE_LIMIT_32K 3200
+
+static int oc_get_value_limit(struct oc_context *ac)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(ac->module);
+	struct loadparm_context *lp_ctx = NULL;
+	struct ldb_control *ctrl = NULL;
+	struct GUID feature_guid = {};
+	enum ad_dc_value_limit setting;
+	bool enabled = false;
+	NTSTATUS status;
+	int ret;
+
+	ac->value_limit = 0;
+
+	/* Replication, provision, relax and dbcheck are not limited */
+	ctrl = ldb_request_get_control(ac->req,
+				       DSDB_CONTROL_REPLICATED_UPDATE_OID);
+	if (ctrl != NULL) {
+		return LDB_SUCCESS;
+	}
+	ctrl = ldb_request_get_control(ac->req, LDB_CONTROL_PROVISION_OID);
+	if (ctrl != NULL) {
+		return LDB_SUCCESS;
+	}
+	ctrl = ldb_request_get_control(ac->req, LDB_CONTROL_RELAX_OID);
+	if (ctrl != NULL) {
+		return LDB_SUCCESS;
+	}
+	ctrl = ldb_request_get_control(ac->req, DSDB_CONTROL_DBCHECK);
+	if (ctrl != NULL) {
+		return LDB_SUCCESS;
+	}
+
+	lp_ctx = talloc_get_type(ldb_get_opaque(ldb, "loadparm"),
+				 struct loadparm_context);
+	if (lp_ctx == NULL) {
+		return LDB_SUCCESS;
+	}
+
+	setting = lpcfg_ad_dc_value_limit(lp_ctx);
+	switch (setting) {
+	case AD_DC_VALUE_LIMIT_NO:
+		return LDB_SUCCESS;
+	case AD_DC_VALUE_LIMIT_8K:
+		ac->value_limit = OC_VALUE_LIMIT_8K;
+		return LDB_SUCCESS;
+	case AD_DC_VALUE_LIMIT_32K:
+		ac->value_limit = OC_VALUE_LIMIT_32K;
+		return LDB_SUCCESS;
+	case AD_DC_VALUE_LIMIT_AUTO:
+		break;
+	}
+
+	status = GUID_from_string(DS_GUID_FEATURE_32K_PAGES, &feature_guid);
+	if (!NT_STATUS_IS_OK(status)) {
+		return ldb_operr(ldb);
+	}
+
+	ret = dsdb_check_forest_optional_feature(ac->module,
+						 feature_guid,
+						 &enabled);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+
+	if (enabled) {
+		ac->value_limit = OC_VALUE_LIMIT_32K;
+	} else {
+		ac->value_limit = OC_VALUE_LIMIT_8K;
+	}
+	return LDB_SUCCESS;
+}
+
+/*
+ * The number of values in the non-linked multi-valued attributes of an
+ * object
+ */
+static unsigned int oc_count_values(struct oc_context *ac,
+				    const struct ldb_message *msg)
+{
+	unsigned int count = 0;
+	unsigned int i;
+
+	for (i = 0; i < msg->num_elements; i++) {
+		const struct dsdb_attribute *attr = NULL;
+
+		attr = dsdb_attribute_by_lDAPDisplayName(
+			ac->schema, msg->elements[i].name);
+		if (attr == NULL) {
+			continue;
+		}
+		if (attr->linkID != 0) {
+			continue;
+		}
+		if (attr->isSingleValued) {
+			continue;
+		}
+		count += msg->elements[i].num_values;
+	}
+
+	return count;
+}
+
+/*
+ * Count the values of the object before a modify, so that a modify
+ * that doesn't make an object beyond the limit larger is allowed
+ */
+static int oc_count_values_before(struct oc_context *ac)
+{
+	static const char *const attrs[] = {"*", NULL};
+	struct ldb_result *res = NULL;
+	int ret;
+
+	ac->values_before = 0;
+
+	ret = dsdb_module_search_dn(ac->module,
+				    ac,
+				    &res,
+				    ac->req->op.mod.message->dn,
+				    attrs,
+				    DSDB_FLAG_NEXT_MODULE |
+					    DSDB_SEARCH_SHOW_RECYCLED,
+				    ac->req);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		/* The modify fails anyway */
+		return LDB_SUCCESS;
+	}
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+
+	ac->values_before = oc_count_values(ac, res->msgs[0]);
+	TALLOC_FREE(res);
+	return LDB_SUCCESS;
+}
+
+static int oc_check_value_limit(struct oc_context *ac,
+				const struct ldb_message *msg)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(ac->module);
+	unsigned int values;
+
+	if (ac->value_limit == 0) {
+		return LDB_SUCCESS;
+	}
+
+	values = oc_count_values(ac, msg);
+	if (values <= ac->value_limit) {
+		return LDB_SUCCESS;
+	}
+	if (values <= ac->values_before) {
+		/* Not larger than before */
+		return LDB_SUCCESS;
+	}
+
+	ldb_asprintf_errstring(ldb,
+			       "objectclass_attrs: entry '%s' would have %u "
+			       "values in its non-linked multi-valued "
+			       "attributes, more than the %u allowed by "
+			       "'ad dc value limit'",
+			       ldb_dn_get_linearized(msg->dn),
+			       values,
+			       ac->value_limit);
+	return LDB_ERR_ADMIN_LIMIT_EXCEEDED;
+}
 
 /*
  * Checks the correctness of the "dSHeuristics" attribute as described in both
@@ -359,6 +544,7 @@ static int attr_handler2(struct oc_context *ac)
 	unsigned int i;
 	bool found;
 	bool isSchemaAttr = false;
+	int ret;
 
 	ldb = ldb_module_get_ctx(ac->module);
 
@@ -510,6 +696,11 @@ static int attr_handler2(struct oc_context *ac)
 				return LDB_ERR_OBJECT_CLASS_VIOLATION;
 			}
 		}
+	}
+
+	ret = oc_check_value_limit(ac, msg);
+	if (ret != LDB_SUCCESS) {
+		return ret;
 	}
 
 	if (isSchemaAttr) {
@@ -670,6 +861,7 @@ static int objectclass_attrs_add(struct ldb_module *module,
 {
 	struct ldb_context *ldb;
 	struct oc_context *ac;
+	int ret;
 
 	ldb = ldb_module_get_ctx(module);
 
@@ -689,6 +881,11 @@ static int objectclass_attrs_add(struct ldb_module *module,
 	if (ac->schema == NULL) {
 		talloc_free(ac);
 		return ldb_next_request(module, req);
+	}
+
+	ret = oc_get_value_limit(ac);
+	if (ret != LDB_SUCCESS) {
+		return ret;
 	}
 
 	return attr_handler(ac);
@@ -736,6 +933,18 @@ static int objectclass_attrs_modify(struct ldb_module *module,
 	if (ac->schema == NULL) {
 		talloc_free(ac);
 		return ldb_next_request(module, req);
+	}
+
+	ret = oc_get_value_limit(ac);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+
+	if (ac->value_limit != 0) {
+		ret = oc_count_values_before(ac);
+		if (ret != LDB_SUCCESS) {
+			return ret;
+		}
 	}
 
 	return attr_handler(ac);
