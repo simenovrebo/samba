@@ -38,6 +38,12 @@ struct dreplsrv_drsuapi_connection {
 	DATA_BLOB gensec_skey;
 	struct drsuapi_DsBindInfo28 remote_info28;
 	struct policy_handle bind_handle;
+
+	/*
+	 * The server returned WERR_DS_DRS_EXTENSIONS_CHANGED, the next
+	 * operation has to bind again
+	 */
+	bool extensions_changed;
 };
 
 struct dreplsrv_out_connection {

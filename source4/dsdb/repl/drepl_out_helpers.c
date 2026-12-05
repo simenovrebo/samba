@@ -75,7 +75,7 @@ struct tevent_req *dreplsrv_out_drsuapi_send(TALLOC_CTX *mem_ctx,
 			state->drsuapi->pipe->binding_handle;
 		bool is_connected = dcerpc_binding_handle_is_connected(b);
 
-		if (is_connected) {
+		if (is_connected && !state->drsuapi->extensions_changed) {
 			tevent_req_done(req);
 			return tevent_req_post(req, ev);
 		}
@@ -680,6 +680,29 @@ static void dreplsrv_op_pull_source_apply_changes_trigger(struct tevent_req *req
 						          struct drsuapi_DsGetNCChangesCtr1 *ctr1,
 						          struct drsuapi_DsGetNCChangesCtr6 *ctr6);
 
+/*
+ * A server returns WERR_DS_DRS_EXTENSIONS_CHANGED when its DRS
+ * extensions changed after our DsBind, for example when an optional
+ * feature was enabled. Bind again on the next operation.
+ */
+static void dreplsrv_check_extensions_changed(
+	struct dreplsrv_op_pull_source_state *state,
+	WERROR werr)
+{
+	struct dreplsrv_out_connection *conn = state->op->source_dsa->conn;
+
+	if (!W_ERROR_EQUAL(werr, WERR_DS_DRS_EXTENSIONS_CHANGED)) {
+		return;
+	}
+	if (conn->drsuapi == NULL) {
+		return;
+	}
+
+	DBG_NOTICE("DRS extensions of %s changed, binding again\n",
+		   dcerpc_binding_get_string_option(conn->binding, "host"));
+	conn->drsuapi->extensions_changed = true;
+}
+
 static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 {
 	struct tevent_req *req = tevent_req_callback_data(subreq,
@@ -697,11 +720,17 @@ static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 
 	status = dcerpc_drsuapi_DsGetNCChanges_r_recv(subreq, r);
 	TALLOC_FREE(subreq);
-	if (tevent_req_nterror(req, status)) {
+	if (!NT_STATUS_IS_OK(status)) {
+		/* Windows returns WERR_DS_DRS_EXTENSIONS_CHANGED as a fault */
+		WERROR werr = ntstatus_to_werror(status);
+
+		dreplsrv_check_extensions_changed(state, werr);
+		tevent_req_nterror(req, status);
 		return;
 	}
 
 	if (!W_ERROR_IS_OK(r->out.result)) {
+		dreplsrv_check_extensions_changed(state, r->out.result);
 		status = werror_to_ntstatus(r->out.result);
 		tevent_req_nterror(req, status);
 		return;
@@ -743,6 +772,8 @@ static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 
 	if (ctr_level == 6) {
 		if (!W_ERROR_IS_OK(ctr6->drs_error)) {
+			dreplsrv_check_extensions_changed(state,
+							  ctr6->drs_error);
 			status = werror_to_ntstatus(ctr6->drs_error);
 			tevent_req_nterror(req, status);
 			return;
