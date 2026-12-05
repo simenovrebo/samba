@@ -107,6 +107,8 @@ static void dreplsrv_out_drsuapi_connect_done(struct composite_context *creq)
 						 struct tevent_req);
 	struct dreplsrv_out_drsuapi_state *state = tevent_req_data(req,
 						   struct dreplsrv_out_drsuapi_state);
+	struct dreplsrv_service *service = NULL;
+	struct drsuapi_DsBindInfo48 *info48 = NULL;
 	NTSTATUS status;
 	struct tevent_req *subreq;
 
@@ -127,8 +129,36 @@ static void dreplsrv_out_drsuapi_connect_done(struct composite_context *creq)
 		return;
 	}
 
-	state->bind_info_ctr.length		= 28;
-	state->bind_info_ctr.info.info28	= state->conn->service->bind_info28;
+	/*
+	 * A Samba server only returns supported_extensions_ext, with
+	 * DRSUAPI_SUPPORTED_EXTENSION_RECYCLE_BIN, to a client that
+	 * sends it. Windows always returns it.
+	 */
+	service = state->conn->service;
+	info48 = &state->bind_info_ctr.info.info48;
+	state->bind_info_ctr.length = 48;
+	info48->supported_extensions = service->bind_info28
+					       .supported_extensions;
+	info48->site_guid = service->bind_info28.site_guid;
+	info48->pid = service->bind_info28.pid;
+	info48->repl_epoch = service->bind_info28.repl_epoch;
+	info48->supported_extensions_ext =
+		DRSUAPI_SUPPORTED_EXTENSION_LH_BETA2;
+	if (!service->recyclebin_enabled) {
+		/* It may have been enabled on this DC */
+		bool enabled = false;
+		int ret;
+
+		ret = dsdb_dsa_recyclebin_enabled(service->samdb, &enabled);
+		if (ret == LDB_SUCCESS) {
+			service->recyclebin_enabled = enabled;
+		}
+	}
+	if (service->recyclebin_enabled) {
+		info48->supported_extensions_ext |=
+			DRSUAPI_SUPPORTED_EXTENSION_RECYCLE_BIN;
+	}
+	info48->config_dn_guid = service->config_guid;
 
 	state->bind_r.in.bind_guid = &state->conn->service->ntds_guid;
 	state->bind_r.in.bind_info = &state->bind_info_ctr;
@@ -165,6 +195,7 @@ static void dreplsrv_out_drsuapi_bind_done(struct tevent_req *subreq)
 	}
 
 	ZERO_STRUCT(state->drsuapi->remote_info28);
+	state->drsuapi->remote_extensions_ext = 0;
 	if (state->bind_r.out.bind_info) {
 		struct drsuapi_DsBindInfo28 *info28;
 		info28 = &state->drsuapi->remote_info28;
@@ -192,6 +223,8 @@ static void dreplsrv_out_drsuapi_bind_done(struct tevent_req *subreq)
 			info28->site_guid		= info32->site_guid;
 			info28->pid			= info32->pid;
 			info28->repl_epoch		= info32->repl_epoch;
+			state->drsuapi->remote_extensions_ext =
+				info32->supported_extensions_ext;
 			break;
 		}
 		case 48: {
@@ -202,6 +235,8 @@ static void dreplsrv_out_drsuapi_bind_done(struct tevent_req *subreq)
 			info28->site_guid		= info48->site_guid;
 			info28->pid			= info48->pid;
 			info28->repl_epoch		= info48->repl_epoch;
+			state->drsuapi->remote_extensions_ext =
+				info48->supported_extensions_ext;
 			break;
 		}
 		case 52: {
@@ -212,6 +247,8 @@ static void dreplsrv_out_drsuapi_bind_done(struct tevent_req *subreq)
 			info28->site_guid		= info52->site_guid;
 			info28->pid			= info52->pid;
 			info28->repl_epoch		= info52->repl_epoch;
+			state->drsuapi->remote_extensions_ext =
+				info52->supported_extensions_ext;
 			break;
 		}
 		default:
@@ -703,6 +740,110 @@ static void dreplsrv_check_extensions_changed(
 	conn->drsuapi->extensions_changed = true;
 }
 
+/*
+ * If the source has the Recycle Bin enabled, we have to enable it
+ * before we apply what it sent, as that decides what happens to the
+ * objects that are deleted (MS-DRSR 4.1.10.6.1). The change of
+ * CN=Partitions that enables it for the forest can reach us after the
+ * deleted objects in another NC. The schema is replicated first, as
+ * the feature may need it.
+ *
+ * Returns WERR_DS_DRS_EXTENSIONS_CHANGED when it was enabled now: this
+ * cycle ends without applying the reply, and the next one binds
+ * again, telling the source that we have it too.
+ */
+static WERROR dreplsrv_op_pull_source_check_recyclebin(
+	struct dreplsrv_op_pull_source_state *state)
+{
+	struct dreplsrv_partition *partition = state->op->source_dsa
+						       ->partition;
+	struct dreplsrv_out_connection *conn = state->op->source_dsa->conn;
+	struct dreplsrv_service *service = state->op->service;
+	struct ldb_dn *schema_dn = NULL;
+	bool enabled = false;
+	int cmp;
+	int ret;
+
+	if (service->recyclebin_enabled) {
+		return WERR_OK;
+	}
+	if (conn->drsuapi == NULL) {
+		return WERR_OK;
+	}
+	if (!(conn->drsuapi->remote_extensions_ext &
+	      DRSUAPI_SUPPORTED_EXTENSION_RECYCLE_BIN))
+	{
+		return WERR_OK;
+	}
+
+	schema_dn = ldb_get_schema_basedn(service->samdb);
+	cmp = ldb_dn_compare(partition->dn, schema_dn);
+	if (cmp == 0) {
+		return WERR_OK;
+	}
+
+	if (service->am_rodc) {
+		/*
+		 * An RODC can't enable the feature in its database. It
+		 * has to replicate the change of CN=Partitions in the
+		 * configuration NC before the other NCs.
+		 */
+		struct ldb_dn *config_dn = NULL;
+
+		config_dn = ldb_get_config_basedn(service->samdb);
+		cmp = ldb_dn_compare(partition->dn, config_dn);
+		if (cmp == 0) {
+			return WERR_OK;
+		}
+
+		ret = dsdb_forest_recyclebin_enabled(service->samdb, &enabled);
+		if (ret != LDB_SUCCESS) {
+			DBG_ERR("Failed to check if the Recycle Bin is "
+				"enabled: %s\n",
+				ldb_errstring(service->samdb));
+			return WERR_DS_DRA_INTERNAL_ERROR;
+		}
+		if (enabled) {
+			service->recyclebin_enabled = true;
+			return WERR_OK;
+		}
+
+		DBG_WARNING("%s has the Recycle Bin enabled, not replicating "
+			    "%s before the configuration NC\n",
+			    dcerpc_binding_get_string_option(conn->binding,
+							     "host"),
+			    ldb_dn_get_linearized(partition->dn));
+		return WERR_DS_DRA_BUSY;
+	}
+
+	ret = dsdb_dsa_recyclebin_enabled(service->samdb, &enabled);
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to check if the Recycle Bin is enabled: %s\n",
+			ldb_errstring(service->samdb));
+		return WERR_DS_DRA_INTERNAL_ERROR;
+	}
+	if (enabled) {
+		service->recyclebin_enabled = true;
+		return WERR_OK;
+	}
+
+	ret = dsdb_dsa_enable_recyclebin(service->samdb);
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to enable the Recycle Bin, which %s has "
+			"enabled: %s\n",
+			dcerpc_binding_get_string_option(conn->binding,
+							 "host"),
+			ldb_errstring(service->samdb));
+		return WERR_DS_DRA_INTERNAL_ERROR;
+	}
+
+	DBG_WARNING("Enabled the Recycle Bin, as %s has it enabled\n",
+		    dcerpc_binding_get_string_option(conn->binding, "host"));
+	service->recyclebin_enabled = true;
+
+	return WERR_DS_DRS_EXTENSIONS_CHANGED;
+}
+
 static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 {
 	struct tevent_req *req = tevent_req_callback_data(subreq,
@@ -716,14 +857,14 @@ static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 	struct drsuapi_DsGetNCChangesCtr1 *ctr1 = NULL;
 	struct drsuapi_DsGetNCChangesCtr6 *ctr6 = NULL;
 	enum drsuapi_DsExtendedError extended_ret = DRSUAPI_EXOP_ERR_NONE;
+	WERROR werr;
 	state->ndr_struct_ptr = NULL;
 
 	status = dcerpc_drsuapi_DsGetNCChanges_r_recv(subreq, r);
 	TALLOC_FREE(subreq);
 	if (!NT_STATUS_IS_OK(status)) {
 		/* Windows returns WERR_DS_DRS_EXTENSIONS_CHANGED as a fault */
-		WERROR werr = ntstatus_to_werror(status);
-
+		werr = ntstatus_to_werror(status);
 		dreplsrv_check_extensions_changed(state, werr);
 		tevent_req_nterror(req, status);
 		return;
@@ -793,6 +934,14 @@ static void dreplsrv_op_pull_source_get_changes_done(struct tevent_req *subreq)
 			tevent_req_nterror(req, status);
 			return;
 		}
+	}
+
+	werr = dreplsrv_op_pull_source_check_recyclebin(state);
+	if (!W_ERROR_IS_OK(werr)) {
+		dreplsrv_check_extensions_changed(state, werr);
+		status = werror_to_ntstatus(werr);
+		tevent_req_nterror(req, status);
+		return;
 	}
 
 	dreplsrv_op_pull_source_apply_changes_trigger(req, r, ctr_level, ctr1, ctr6);

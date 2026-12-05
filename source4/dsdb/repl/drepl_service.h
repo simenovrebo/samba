@@ -37,6 +37,8 @@ struct dreplsrv_drsuapi_connection {
 
 	DATA_BLOB gensec_skey;
 	struct drsuapi_DsBindInfo28 remote_info28;
+	/* supported_extensions_ext, when the server sent it */
+	uint32_t remote_extensions_ext;
 	struct policy_handle bind_handle;
 
 	/*
@@ -177,6 +179,13 @@ struct dreplsrv_service {
 	 * so that we need to set them up only once
 	 */
 	struct drsuapi_DsBindInfo28 bind_info28;
+	/* The objectGUID of the configuration NC, for DsBindInfo48 */
+	struct GUID config_guid;
+	/*
+	 * The Recycle Bin is enabled on our nTDSDSA object. It can't be
+	 * disabled again.
+	 */
+	bool recyclebin_enabled;
 
 	/* some stuff for periodic processing */
 	struct {

@@ -67,6 +67,7 @@ static WERROR dreplsrv_connect_samdb(struct dreplsrv_service *service, struct lo
 {
 	const struct GUID *ntds_guid;
 	struct drsuapi_DsBindInfo28 *bind_info28;
+	int ret;
 
 	service->samdb = samdb_connect(service,
 				       service->task->event_ctx,
@@ -86,6 +87,16 @@ static WERROR dreplsrv_connect_samdb(struct dreplsrv_service *service, struct lo
 
 	if (samdb_rodc(service->samdb, &service->am_rodc) != LDB_SUCCESS) {
 		DEBUG(0,(__location__ ": Failed to determine RODC status\n"));
+		return WERR_DS_UNAVAILABLE;
+	}
+
+	ret = dsdb_find_guid_by_dn(service->samdb,
+				   ldb_get_config_basedn(service->samdb),
+				   &service->config_guid);
+	if (ret != LDB_SUCCESS) {
+		DBG_ERR("Failed to find the GUID of the configuration NC: "
+			"%s\n",
+			ldb_errstring(service->samdb));
 		return WERR_DS_UNAVAILABLE;
 	}
 
