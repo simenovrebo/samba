@@ -1504,13 +1504,11 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
             elif (target_is_deleted and
                     not self.is_deleted_objects_dn(dsdb_dn) and
                     linkID and
-                    not (is_deleted and
-                         self.is_deleted_object(obj.dn) and
-                         self.is_deleted_object(res[0].dn))):
+                    not self.is_deleted_object(res[0].dn)):
                 # the target DN is not allowed to be deleted, unless the target DN is the
-                # special Deleted Objects container, or both are
-                # deleted-objects, which keep their links between them
-                # for undeletion with the Recycle Bin enabled
+                # special Deleted Objects container, or a deleted-object:
+                # links to it are kept (but not visible) for undeletion
+                # with the Recycle Bin enabled (MS-ADTS 3.1.1.1.6)
                 error_count += 1
                 local_usn = dsdb_dn.dn.get_extended_component("RMD_LOCAL_USN")
                 if local_usn:
