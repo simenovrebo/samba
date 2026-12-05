@@ -779,7 +779,10 @@ int dsdb_check_samba_compatible_feature(struct ldb_module *module,
   each DC in the forest. It seems likely that it is the job of the KCC
   to propagate between the two
  */
-int dsdb_check_optional_feature(struct ldb_module *module, struct GUID op_feature_guid, bool *feature_enabled)
+static int dsdb_check_optional_feature_on(struct ldb_module *module,
+					  struct ldb_dn *feature_dn,
+					  struct GUID op_feature_guid,
+					  bool *feature_enabled)
 {
 	TALLOC_CTX *tmp_ctx;
 	struct ldb_context *ldb = ldb_module_get_ctx(module);
@@ -790,15 +793,8 @@ int dsdb_check_optional_feature(struct ldb_module *module, struct GUID op_featur
 	int ret;
 	unsigned int i;
 	struct ldb_message_element *el;
-	struct ldb_dn *feature_dn;
 
 	tmp_ctx = talloc_new(ldb);
-
-	feature_dn = samdb_ntds_settings_dn(ldb_module_get_ctx(module), tmp_ctx);
-	if (feature_dn == NULL) {
-		talloc_free(tmp_ctx);
-		return ldb_operr(ldb_module_get_ctx(module));
-	}
 
 	*feature_enabled = false;
 
@@ -838,6 +834,68 @@ int dsdb_check_optional_feature(struct ldb_module *module, struct GUID op_featur
 	}
 	talloc_free(tmp_ctx);
 	return LDB_SUCCESS;
+}
+
+int dsdb_check_optional_feature(struct ldb_module *module,
+				struct GUID op_feature_guid,
+				bool *feature_enabled)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	TALLOC_CTX *tmp_ctx = NULL;
+	struct ldb_dn *feature_dn = NULL;
+	int ret;
+
+	tmp_ctx = talloc_new(ldb);
+	if (tmp_ctx == NULL) {
+		return ldb_oom(ldb);
+	}
+
+	feature_dn = samdb_ntds_settings_dn(ldb, tmp_ctx);
+	if (feature_dn == NULL) {
+		TALLOC_FREE(tmp_ctx);
+		return ldb_operr(ldb);
+	}
+
+	ret = dsdb_check_optional_feature_on(module,
+					     feature_dn,
+					     op_feature_guid,
+					     feature_enabled);
+	TALLOC_FREE(tmp_ctx);
+	return ret;
+}
+
+/*
+ * check if a forest-wide optional feature is enabled, on the
+ * CN=Partitions,CN=Configuration object (MS-ADTS 3.1.1.9). This is set
+ * when the feature is enabled on any DC, also a Windows DC, which does
+ * not set it on our own NTDS DN.
+ */
+int dsdb_check_forest_optional_feature(struct ldb_module *module,
+				       struct GUID op_feature_guid,
+				       bool *feature_enabled)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	TALLOC_CTX *tmp_ctx = NULL;
+	struct ldb_dn *partitions_dn = NULL;
+	int ret;
+
+	tmp_ctx = talloc_new(ldb);
+	if (tmp_ctx == NULL) {
+		return ldb_oom(ldb);
+	}
+
+	partitions_dn = samdb_partitions_dn(ldb, tmp_ctx);
+	if (partitions_dn == NULL) {
+		TALLOC_FREE(tmp_ctx);
+		return ldb_oom(ldb);
+	}
+
+	ret = dsdb_check_optional_feature_on(module,
+					     partitions_dn,
+					     op_feature_guid,
+					     feature_enabled);
+	TALLOC_FREE(tmp_ctx);
+	return ret;
 }
 
 /*
