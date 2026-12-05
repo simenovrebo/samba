@@ -318,15 +318,13 @@ NTSTATUS fill_netlogon_samlogon_response(struct ldb_context *sam_ctx,
 	}
 
 	/*
-	 * A DC at level 2025 claims to be Windows Server 2025, so it is also
-	 * "running on Windows Server 2022 or later" (DS_SERVER_DS_12). There
-	 * is no functional level for 2022.
+	 * A Windows Server 2025 DC at level 2025 answers with DS_SERVER_DS_13,
+	 * but not with DS_SERVER_DS_12, so neither do we.
 	 *
 	 * DS_SERVER_KEY_LIST is never set, the KDC does not support key list
 	 * requests.
 	 */
 	if (dc_level >= DS_DOMAIN_FUNCTION_2025) {
-		server_type |= DS_SERVER_DS_12;
 		server_type |= DS_SERVER_DS_13;
 	}
 

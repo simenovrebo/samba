@@ -3813,7 +3813,11 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 	 * ...
 	 */
 
-	valid_flags = DSGETDC_VALID_FLAGS;
+	/*
+	 * A Windows Server 2025 DC returns ERROR_INVALID_FLAGS for
+	 * DS_DIRECTORY_SERVICE_12_REQUIRED (Flag Z), as we do.
+	 */
+	valid_flags = DSGETDC_VALID_FLAGS & ~DS_DIRECTORY_SERVICE_12_REQUIRED;
 
 	if (r->in.flags & ~valid_flags) {
 		/*
@@ -3944,9 +3948,6 @@ static WERROR dcesrv_netr_DsRGetDCName_base_call(struct dcesrv_netr_DsRGetDCName
 			this_dc_valid_flags &= ~DS_DIRECTORY_SERVICE_10_REQUIRED;
 		}
 		if (dc_level < DS_DOMAIN_FUNCTION_2025) {
-			/* There is no functional level for 2022 */
-			this_dc_valid_flags &=
-				~DS_DIRECTORY_SERVICE_12_REQUIRED;
 			this_dc_valid_flags &=
 				~DS_DIRECTORY_SERVICE_13_REQUIRED;
 		}

@@ -713,13 +713,11 @@ class GetDCNameEx(samba.tests.TestCase):
             enum, estr = e.args
             self.assertEqual(enum, werror.WERR_INVALID_FLAGS)
 
-    def test_get_dc_direct_need_2022_but_not_found(self):
-        self._check_not_found(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED,
-                              "a 2022 DC")
-
-    def test_get_dc_winbind_need_2022_but_not_found(self):
-        self._check_not_found(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED,
-                              "a 2022 DC", winbind=True)
+    def test_get_dc_need_2022(self):
+        """A Windows Server 2025 DC refuses DS_DIRECTORY_SERVICE_12_REQUIRED
+        with ERROR_INVALID_FLAGS
+        """
+        self._check_invalid_flags(netlogon.DS_DIRECTORY_SERVICE_12_REQUIRED)
 
     def test_get_dc_direct_need_key_list_but_not_found(self):
         """Samba's KDC does not support key list requests"""

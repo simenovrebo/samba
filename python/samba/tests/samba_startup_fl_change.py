@@ -208,7 +208,8 @@ class SambaFLStartUpTests(SambaToolCmdTest):
                        lp=self.lp)
         server_type = self.netlogon_server_type(samdb2)
         self.assertTrue(server_type & nbt.NBT_SERVER_DS_10)
-        self.assertTrue(server_type & nbt.NBT_SERVER_DS_12)
+        # Like Windows Server 2025, without the Windows Server 2022 bit
+        self.assertFalse(server_type & nbt.NBT_SERVER_DS_12)
         self.assertTrue(server_type & nbt.NBT_SERVER_DS_13)
         # The KDC does not support key list requests
         self.assertFalse(server_type & nbt.NBT_SERVER_KEY_LIST)
