@@ -81,7 +81,8 @@ class OptionalFeatureTestBase(SambaToolCmdTest):
         return SamDB(url=self.sam_path(),
                      session_info=session_info,
                      credentials=self.creds,
-                     lp=self.lp)
+                     lp=self.lp,
+                     global_schema=False)
 
     def user_session(self, dn):
         flags = (auth.AUTH_SESSION_INFO_DEFAULT_GROUPS |
