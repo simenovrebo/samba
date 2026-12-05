@@ -82,7 +82,30 @@ struct replmd_private {
 	uint32_t num_processed;
 	bool recyclebin_enabled;
 	bool recyclebin_state_known;
+
+	/*
+	 * The links we replicated before their target, see
+	 * replmd_note_missing_backlink(). Unlike the rest of this
+	 * structure they are kept over the transactions.
+	 */
+	struct replmd_missing_backlink *missing_backlinks;
+	uint32_t num_missing_backlinks;
+	bool replicated_add;
 };
+
+/*
+ * An active link we got by replication while its target, an object of
+ * another naming context, wasn't here yet: the forward link is stored,
+ * the backlink has to wait for the target.
+ */
+struct replmd_missing_backlink {
+	struct replmd_missing_backlink *prev, *next;
+	struct GUID source_guid;
+	struct GUID target_guid;
+	uint32_t attid;
+};
+
+#define REPLMD_MAX_MISSING_BACKLINKS 256
 
 /*
  * groups link attributes together by source-object and attribute-ID,
@@ -5719,6 +5742,9 @@ static int replmd_replicated_apply_add(struct replmd_replicated_request *ar)
 	md = ar->objs->objects[ar->index_current].meta_data;
 	is_schema_nc = ldb_dn_compare_base(replmd_private->schema_dn, msg->dn) == 0;
 
+	/* This may be the target of a link we already have */
+	replmd_private->replicated_add = true;
+
 	ret = ldb_sequence_number(ldb, LDB_SEQ_NEXT, &ar->seq_num);
 	if (ret != LDB_SUCCESS) {
 		return replmd_replicated_request_error(ar, ret);
@@ -7822,6 +7848,7 @@ static int replmd_allow_missing_target(struct ldb_module *module,
  * @param guid returns the target object's GUID (is returned)if it exists)
  * @param ignore_link set to true if the linked attribute should be ignored
  * (i.e. the target doesn't exist, but that it's OK to skip the link)
+ * @param target_missing set to true if there is no object with this GUID
  */
 static int replmd_check_target_exists(struct ldb_module *module,
 				      struct dsdb_dn *dsdb_dn,
@@ -7829,7 +7856,8 @@ static int replmd_check_target_exists(struct ldb_module *module,
 				      struct ldb_dn *source_dn,
 				      bool is_obj_commit,
 				      struct GUID *guid,
-				      bool *ignore_link)
+				      bool *ignore_link,
+				      bool *target_missing)
 {
 	struct drsuapi_DsReplicaLinkedAttribute *la = la_entry->la;
 	struct ldb_context *ldb = ldb_module_get_ctx(module);
@@ -7842,6 +7870,7 @@ static int replmd_check_target_exists(struct ldb_module *module,
 	bool active = (la->flags & DRSUAPI_DS_LINKED_ATTRIBUTE_FLAG_ACTIVE) ? true : false;
 
 	*ignore_link = false;
+	*target_missing = false;
 	ntstatus = dsdb_get_extended_dn_guid(dsdb_dn->dn, guid, "GUID");
 
 	if (!NT_STATUS_IS_OK(ntstatus) && !active) {
@@ -7903,6 +7932,7 @@ static int replmd_check_target_exists(struct ldb_module *module,
 		 * target object is unknown. Check whether to ignore the link,
 		 * fail the replication, or add a partial link
 		 */
+		*target_missing = true;
 		ret = replmd_allow_missing_target(module, tmp_ctx, dsdb_dn->dn,
 						  source_dn, is_obj_commit, guid,
 						  la_entry->dsdb_repl_flags,
@@ -8073,6 +8103,7 @@ static int replmd_verify_link_target(struct replmd_replicated_request *ar,
 	struct dsdb_dn *tgt_dsdb_dn = NULL;
 	struct GUID guid = GUID_zero();
 	bool dummy;
+	bool missing;
 	WERROR status;
 	struct ldb_context *ldb = ldb_module_get_ctx(module);
 	struct drsuapi_DsReplicaLinkedAttribute *la = la_entry->la;
@@ -8097,8 +8128,14 @@ static int replmd_verify_link_target(struct replmd_replicated_request *ar,
 	if ((la_entry->dsdb_repl_flags & (DSDB_REPL_FLAG_OBJECT_SUBSET |
 					  DSDB_REPL_FLAG_TARGETS_UPTODATE)) == 0) {
 
-		ret = replmd_check_target_exists(module, tgt_dsdb_dn, la_entry,
-						 src_dn, false, &guid, &dummy);
+		ret = replmd_check_target_exists(module,
+						 tgt_dsdb_dn,
+						 la_entry,
+						 src_dn,
+						 false,
+						 &guid,
+						 &dummy,
+						 &missing);
 	}
 
 	/*
@@ -8351,6 +8388,318 @@ static int replmd_check_singleval_la_conflict(struct ldb_module *module,
 	return LDB_SUCCESS;
 }
 
+/*
+ * A link to an object of another naming context can be replicated before
+ * its target: the naming contexts are replicated one after the other,
+ * and DRSUAPI_DRS_GET_TGT only gets us targets from the naming context
+ * of the link. We store the forward link (see
+ * replmd_allow_missing_target()), but there is no object yet to put the
+ * backlink on. Without the backlink the link is not updated when the
+ * target is renamed, and not removed when it is deleted.
+ *
+ * So remember the link, and add the backlink when the target has been
+ * replicated, see replmd_add_missing_backlinks(). This list is only in
+ * memory: it covers a DC that replicates the naming contexts shortly
+ * after each other, not a restart between them, nor another process
+ * replicating the target (dbcheck still finds and fixes those).
+ */
+static int replmd_note_missing_backlink(
+	struct ldb_module *module,
+	struct replmd_private *replmd_private,
+	const struct drsuapi_DsReplicaLinkedAttribute *la,
+	const struct GUID *target_guid)
+{
+	struct replmd_missing_backlink *mb = NULL;
+
+	for (mb = replmd_private->missing_backlinks; mb != NULL; mb = mb->next)
+	{
+		bool same;
+
+		if (mb->attid != la->attid) {
+			continue;
+		}
+		same = GUID_equal(&mb->source_guid, &la->identifier->guid);
+		if (!same) {
+			continue;
+		}
+		same = GUID_equal(&mb->target_guid, target_guid);
+		if (same) {
+			return LDB_SUCCESS;
+		}
+	}
+
+	if (replmd_private->num_missing_backlinks >=
+	    REPLMD_MAX_MISSING_BACKLINKS)
+	{
+		/*
+		 * The targets we can't get, like the ones in a naming
+		 * context we don't hold, never arrive: forget the oldest.
+		 */
+		mb = DLIST_TAIL(replmd_private->missing_backlinks);
+		DLIST_REMOVE(replmd_private->missing_backlinks, mb);
+		TALLOC_FREE(mb);
+		replmd_private->num_missing_backlinks--;
+	}
+
+	mb = talloc_zero(replmd_private, struct replmd_missing_backlink);
+	if (mb == NULL) {
+		return ldb_module_oom(module);
+	}
+	mb->source_guid = la->identifier->guid;
+	mb->target_guid = *target_guid;
+	mb->attid = la->attid;
+
+	DLIST_ADD(replmd_private->missing_backlinks, mb);
+	replmd_private->num_missing_backlinks++;
+
+	return LDB_SUCCESS;
+}
+
+/*
+ * Is there a value for the object with this GUID in a linked attribute?
+ * The values of a forward link that are marked as deleted don't count.
+ */
+static int replmd_link_has_guid(struct ldb_module *module,
+				TALLOC_CTX *mem_ctx,
+				const struct ldb_message_element *el,
+				const struct dsdb_attribute *attr,
+				const struct GUID *guid,
+				bool *found)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	unsigned int i;
+
+	*found = false;
+
+	if (el == NULL) {
+		return LDB_SUCCESS;
+	}
+
+	for (i = 0; i < el->num_values; i++) {
+		struct dsdb_dn *dsdb_dn = NULL;
+		struct GUID val_guid = {};
+		NTSTATUS status;
+		bool deleted;
+		bool same;
+
+		deleted = dsdb_dn_is_deleted_val(&el->values[i]);
+		if (deleted) {
+			continue;
+		}
+
+		dsdb_dn = dsdb_dn_parse_trusted(mem_ctx,
+						ldb,
+						&el->values[i],
+						attr->syntax->ldap_oid);
+		if (dsdb_dn == NULL) {
+			return ldb_module_operr(module);
+		}
+
+		status = dsdb_get_extended_dn_guid(dsdb_dn->dn,
+						   &val_guid,
+						   "GUID");
+		TALLOC_FREE(dsdb_dn);
+		if (!NT_STATUS_IS_OK(status)) {
+			continue;
+		}
+
+		same = GUID_equal(&val_guid, guid);
+		if (same) {
+			*found = true;
+			return LDB_SUCCESS;
+		}
+	}
+
+	return LDB_SUCCESS;
+}
+
+/*
+ * Add the backlink of a link we replicated before its target, if the
+ * target is here now. "resolved" is false while we still wait for it.
+ */
+static int replmd_add_missing_backlink(struct ldb_module *module,
+				       struct replmd_private *replmd_private,
+				       TALLOC_CTX *mem_ctx,
+				       struct replmd_missing_backlink *mb,
+				       bool *resolved)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	const struct dsdb_schema *schema = NULL;
+	const struct dsdb_attribute *attr = NULL;
+	const struct dsdb_attribute *bl_attr = NULL;
+	struct ldb_result *res = NULL;
+	struct ldb_message *target_msg = NULL;
+	struct ldb_message *source_msg = NULL;
+	const struct ldb_message_element *el = NULL;
+	const char *attrs[4] = {};
+	enum deletion_state state = OBJECT_NOT_DELETED;
+	struct GUID_txt_buf guid_buf = {};
+	const char *guid_str = NULL;
+	uint32_t search_flags = DSDB_FLAG_NEXT_MODULE |
+				DSDB_SEARCH_SEARCH_ALL_PARTITIONS |
+				DSDB_SEARCH_SHOW_RECYCLED |
+				DSDB_SEARCH_SHOW_DN_IN_STORAGE_FORMAT |
+				DSDB_SEARCH_REVEAL_INTERNALS;
+	bool found;
+	int ret;
+
+	*resolved = true;
+
+	schema = dsdb_get_schema(ldb, mem_ctx);
+	if (schema == NULL) {
+		return ldb_module_operr(module);
+	}
+
+	attr = dsdb_attribute_by_attributeID_id(schema, mb->attid);
+	if (attr == NULL) {
+		return LDB_SUCCESS;
+	}
+	bl_attr = dsdb_attribute_by_linkID(schema, attr->linkID ^ 1);
+	if (bl_attr == NULL) {
+		return LDB_SUCCESS;
+	}
+
+	attrs[0] = bl_attr->lDAPDisplayName;
+	attrs[1] = "isDeleted";
+	attrs[2] = "isRecycled";
+	attrs[3] = NULL;
+
+	guid_str = GUID_buf_string(&mb->target_guid, &guid_buf);
+	ret = dsdb_module_search(module,
+				 mem_ctx,
+				 &res,
+				 NULL,
+				 LDB_SCOPE_SUBTREE,
+				 attrs,
+				 search_flags,
+				 NULL,
+				 "objectGUID=%s",
+				 guid_str);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+	if (res->count == 0) {
+		*resolved = false;
+		return LDB_SUCCESS;
+	}
+	if (res->count != 1) {
+		return LDB_SUCCESS;
+	}
+	target_msg = res->msgs[0];
+
+	/* A tombstone has no links */
+	replmd_deletion_state(module, target_msg, &state, NULL);
+	if (state >= OBJECT_RECYCLED) {
+		return LDB_SUCCESS;
+	}
+
+	el = ldb_msg_find_element(target_msg, bl_attr->lDAPDisplayName);
+	ret = replmd_link_has_guid(
+		module, mem_ctx, el, bl_attr, &mb->source_guid, &found);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+	if (found) {
+		return LDB_SUCCESS;
+	}
+
+	/* The link may be gone since we noted it, and so may its source */
+	attrs[0] = attr->lDAPDisplayName;
+
+	guid_str = GUID_buf_string(&mb->source_guid, &guid_buf);
+	ret = dsdb_module_search(module,
+				 mem_ctx,
+				 &res,
+				 NULL,
+				 LDB_SCOPE_SUBTREE,
+				 attrs,
+				 search_flags,
+				 NULL,
+				 "objectGUID=%s",
+				 guid_str);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+	if (res->count != 1) {
+		return LDB_SUCCESS;
+	}
+	source_msg = res->msgs[0];
+
+	replmd_deletion_state(module, source_msg, &state, NULL);
+	if (state >= OBJECT_RECYCLED) {
+		return LDB_SUCCESS;
+	}
+
+	el = ldb_msg_find_element(source_msg, attr->lDAPDisplayName);
+	ret = replmd_link_has_guid(
+		module, mem_ctx, el, attr, &mb->target_guid, &found);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+	if (!found) {
+		return LDB_SUCCESS;
+	}
+
+	DBG_INFO("Adding the %s of %s on %s, which was replicated after it\n",
+		 bl_attr->lDAPDisplayName,
+		 ldb_dn_get_linearized(source_msg->dn),
+		 ldb_dn_get_linearized(target_msg->dn));
+
+	return replmd_add_backlink(module,
+				   replmd_private,
+				   schema,
+				   source_msg->dn,
+				   &mb->target_guid,
+				   true,
+				   attr,
+				   NULL);
+}
+
+/*
+ * Called at the end of a transaction that added replicated objects: some
+ * of them may be the target of a link we have replicated before.
+ */
+static void replmd_add_missing_backlinks(struct ldb_module *module,
+					 struct replmd_private *replmd_private)
+{
+	struct replmd_missing_backlink *mb = NULL;
+	struct replmd_missing_backlink *next = NULL;
+
+	for (mb = replmd_private->missing_backlinks; mb != NULL; mb = next) {
+		TALLOC_CTX *frame = talloc_stackframe();
+		bool resolved = false;
+		int ret;
+
+		next = mb->next;
+
+		ret = replmd_add_missing_backlink(
+			module, replmd_private, frame, mb, &resolved);
+		if (ret != LDB_SUCCESS) {
+			struct GUID_txt_buf guid_buf = {};
+
+			/*
+			 * The forward link is all we had before, this is
+			 * not worth failing the replication.
+			 */
+			DBG_WARNING("Failed to add the missing backlink on "
+				    "%s: %s\n",
+				    GUID_buf_string(&mb->target_guid,
+						    &guid_buf),
+				    ldb_strerror(ret));
+			resolved = true;
+		}
+		TALLOC_FREE(frame);
+
+		if (!resolved) {
+			continue;
+		}
+
+		DLIST_REMOVE(replmd_private->missing_backlinks, mb);
+		TALLOC_FREE(mb);
+		replmd_private->num_missing_backlinks--;
+	}
+}
+
 /**
  * Processes one linked attribute received via replication.
  * @param src_dn the DN of the source object for the link
@@ -8387,6 +8736,7 @@ static int replmd_process_linked_attribute(struct ldb_module *module,
 	struct GUID guid = GUID_zero();
 	bool active = (la->flags & DRSUAPI_DS_LINKED_ATTRIBUTE_FLAG_ACTIVE)?true:false;
 	bool ignore_link;
+	bool target_missing = false;
 	struct dsdb_dn *old_dsdb_dn = NULL;
 	struct ldb_val *val_to_update = NULL;
 	bool add_as_inactive = false;
@@ -8405,8 +8755,14 @@ static int replmd_process_linked_attribute(struct ldb_module *module,
 		return LDB_ERR_OPERATIONS_ERROR;
 	}
 
-	ret = replmd_check_target_exists(module, dsdb_dn, la_entry, src_dn,
-					 true, &guid, &ignore_link);
+	ret = replmd_check_target_exists(module,
+					 dsdb_dn,
+					 la_entry,
+					 src_dn,
+					 true,
+					 &guid,
+					 &ignore_link,
+					 &target_missing);
 
 	if (ret != LDB_SUCCESS) {
 		return ret;
@@ -8556,6 +8912,17 @@ static int replmd_process_linked_attribute(struct ldb_module *module,
 		if (ret != LDB_SUCCESS) {
 			return ret;
 		}
+
+		if (target_missing) {
+			/* which has to wait for the target */
+			ret = replmd_note_missing_backlink(module,
+							   replmd_private,
+							   la,
+							   &guid);
+			if (ret != LDB_SUCCESS) {
+				return ret;
+			}
+		}
 	}
 
 	ret = dsdb_check_single_valued_link(attr, old_el);
@@ -8601,6 +8968,7 @@ static int replmd_start_transaction(struct ldb_module *module)
 	}
 
 	replmd_private->originating_updates = false;
+	replmd_private->replicated_add = false;
 
 	return ldb_next_start_trans(module);
 }
@@ -8843,6 +9211,10 @@ static int replmd_prepare_commit(struct ldb_module *module)
 	}
 
 	replmd_txn_cleanup(replmd_private);
+
+	if (replmd_private->replicated_add) {
+		replmd_add_missing_backlinks(module, replmd_private);
+	}
 
 	/* possibly change @REPLCHANGED */
 	ret = replmd_notify_store(module, NULL);
