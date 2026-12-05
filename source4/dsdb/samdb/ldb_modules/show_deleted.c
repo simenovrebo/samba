@@ -207,9 +207,28 @@ static int show_deleted_init(struct ldb_module *module)
 	return ret;
 }
 
+/*
+ * The recycle bin can be enabled by replication or by another process,
+ * and it can't be disabled again. Check again in each transaction until
+ * we see it enabled.
+ */
+static int show_deleted_start_transaction(struct ldb_module *module)
+{
+	struct show_deleted_state *state = NULL;
+
+	state = talloc_get_type(ldb_module_get_private(module),
+				struct show_deleted_state);
+	if (state != NULL && !state->recycle_bin_enabled) {
+		state->need_refresh = true;
+	}
+
+	return ldb_next_start_trans(module);
+}
+
 static const struct ldb_module_ops ldb_show_deleted_module_ops = {
 	.name		   = "show_deleted",
 	.search            = show_deleted_search,
+	.start_transaction = show_deleted_start_transaction,
 	.init_context	   = show_deleted_init
 };
 
