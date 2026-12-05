@@ -2271,9 +2271,9 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
 
     def is_deleted_deleted_objects(self, obj):
         faulty = False
-        if "description" not in obj:
-            self.report("ERROR: description not present on Deleted Objects container %s" % obj.dn)
-            faulty = True
+
+        # A description is not required: Windows doesn't set one on
+        # the Deleted Objects containers of the DNS partitions.
         if "showInAdvancedViewOnly" not in obj or str(obj['showInAdvancedViewOnly'][0]).upper() == 'FALSE':
             self.report("ERROR: showInAdvancedViewOnly not present on Deleted Objects container %s" % obj.dn)
             faulty = True
@@ -2303,8 +2303,6 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
         nmsg = ldb.Message()
         nmsg.dn = dn = obj.dn
 
-        if "description" not in obj:
-            nmsg["description"] = ldb.MessageElement("Container for deleted objects", ldb.FLAG_MOD_REPLACE, "description")
         if "showInAdvancedViewOnly" not in obj:
             nmsg["showInAdvancedViewOnly"] = ldb.MessageElement("TRUE", ldb.FLAG_MOD_REPLACE, "showInAdvancedViewOnly")
         if "objectCategory" not in obj:
