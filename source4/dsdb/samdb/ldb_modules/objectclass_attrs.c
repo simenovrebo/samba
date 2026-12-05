@@ -155,6 +155,10 @@ static int oc_get_value_limit(struct oc_context *ac)
 	ret = dsdb_check_forest_optional_feature(ac->module,
 						 feature_guid,
 						 &enabled);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		/* No CN=Partitions yet during provision: not a DC yet */
+		return LDB_SUCCESS;
+	}
 	if (ret != LDB_SUCCESS) {
 		return ret;
 	}

@@ -190,6 +190,18 @@ class ValueLimit32kPagesTests(ValueLimitTestBase):
         self.assert_limit_exceeded(self.add_user, "over", LIMIT_32K - 3)
 
 
+class ValueLimitProvisionTests(ValueLimitTestBase):
+    """Provision with "ad dc value limit = auto", when there is no
+    CN=Partitions yet"""
+
+    provision_args = "--option='ad dc value limit = auto'"
+
+    def test_provision_with_auto(self):
+        self.assertEqual(self.lp.get("ad dc value limit"), "auto")
+        self.add_user("under", LIMIT_8K - 4)
+        self.assert_limit_exceeded(self.add_user, "over", LIMIT_8K - 3)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()
