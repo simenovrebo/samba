@@ -32,6 +32,7 @@ jobs:
         samba.tests.dsdb_value_limit
         samba4.tombstone_reanimation.python
         samba4.deletetest.python
+        samba4.blackbox.dbcheck\.
     steps:
       - name: Host info
         run: |

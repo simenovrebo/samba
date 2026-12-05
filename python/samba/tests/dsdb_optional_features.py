@@ -225,6 +225,29 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
         self.assertEqual(str(res[0]["msDS-LastKnownRDN"][0]), "rbuser")
 
 
+    def test_3_dbcheck_deleted_object_links(self):
+        """Deleted-objects keep their links between them, which dbcheck
+        must not report"""
+        domain_dn = self.samdb.domain_dn()
+        group = f"CN=rbgroup,CN=Users,{domain_dn}"
+        user = f"CN=rbmember,CN=Users,{domain_dn}"
+        self.samdb.add({"dn": group,
+                        "objectclass": "group",
+                        "sAMAccountName": "rbgroup"})
+        self.samdb.add({"dn": user,
+                        "objectclass": "user",
+                        "sAMAccountName": "rbmember"})
+        self.samdb.add_remove_group_members("rbgroup", ["rbmember"],
+                                            add_members_operation=True)
+        self.samdb.delete(user)
+        self.samdb.delete(group)
+
+        (result, out, err) = self.run_command(
+            f"samba-tool dbcheck --cross-ncs -H {self.sam_path()}")
+        self.assertEqual(result, 0, f"{out}\n{err}")
+        self.assertIn("(0 errors)", out)
+
+
 class Database32kPagesTests(OptionalFeatureTestBase):
     """The database 32K pages optional feature (MS-ADTS 3.1.1.9.3)
 
