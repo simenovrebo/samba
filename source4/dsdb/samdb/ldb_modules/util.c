@@ -771,13 +771,10 @@ int dsdb_check_samba_compatible_feature(struct ldb_module *module,
 
 
 /*
-  check if an optional feature is enabled on our own NTDS DN
-
-  Note that features can be marked as enabled in more than one
-  place. For example, the recyclebin feature is marked as enabled both
-  on the CN=Partitions,CN=Configuration object and on the NTDS DN of
-  each DC in the forest. It seems likely that it is the job of the KCC
-  to propagate between the two
+ * check if an optional feature is enabled in the scope represented by
+ * feature_dn: msDS-EnabledFeature on it contains the DN of the optional
+ * feature object with this GUID (IsOptionalFeatureEnabled() in MS-ADTS
+ * 3.1.1.9)
  */
 static int dsdb_check_optional_feature_on(struct ldb_module *module,
 					  struct ldb_dn *feature_dn,
@@ -836,39 +833,11 @@ static int dsdb_check_optional_feature_on(struct ldb_module *module,
 	return LDB_SUCCESS;
 }
 
-int dsdb_check_optional_feature(struct ldb_module *module,
-				struct GUID op_feature_guid,
-				bool *feature_enabled)
-{
-	struct ldb_context *ldb = ldb_module_get_ctx(module);
-	TALLOC_CTX *tmp_ctx = NULL;
-	struct ldb_dn *feature_dn = NULL;
-	int ret;
-
-	tmp_ctx = talloc_new(ldb);
-	if (tmp_ctx == NULL) {
-		return ldb_oom(ldb);
-	}
-
-	feature_dn = samdb_ntds_settings_dn(ldb, tmp_ctx);
-	if (feature_dn == NULL) {
-		TALLOC_FREE(tmp_ctx);
-		return ldb_operr(ldb);
-	}
-
-	ret = dsdb_check_optional_feature_on(module,
-					     feature_dn,
-					     op_feature_guid,
-					     feature_enabled);
-	TALLOC_FREE(tmp_ctx);
-	return ret;
-}
-
 /*
  * check if a forest-wide optional feature is enabled, on the
  * CN=Partitions,CN=Configuration object (MS-ADTS 3.1.1.9). This is set
- * when the feature is enabled on any DC, also a Windows DC, which does
- * not set it on our own NTDS DN.
+ * when the feature is enabled on any DC, while the nTDSDSA object (the
+ * server-wide scope) gets it only on the DC that enabled it.
  */
 int dsdb_check_forest_optional_feature(struct ldb_module *module,
 				       struct GUID op_feature_guid,
@@ -878,6 +847,13 @@ int dsdb_check_forest_optional_feature(struct ldb_module *module,
 	TALLOC_CTX *tmp_ctx = NULL;
 	struct ldb_dn *partitions_dn = NULL;
 	int ret;
+
+	*feature_enabled = false;
+
+	/* Not known yet during provision */
+	if (ldb_get_config_basedn(ldb) == NULL) {
+		return LDB_ERR_NO_SUCH_OBJECT;
+	}
 
 	tmp_ctx = talloc_new(ldb);
 	if (tmp_ctx == NULL) {
@@ -1242,7 +1218,9 @@ bool dsdb_have_system_access(
 }
 
 /*
-  check if the recyclebin is enabled
+ * check if the recyclebin is enabled. It is forest-wide (MS-ADTS
+ * 3.1.1.9.1), so we check CN=Partitions: when it is enabled on another
+ * DC, our own nTDSDSA object doesn't have it.
  */
 int dsdb_recyclebin_enabled(struct ldb_module *module, bool *enabled)
 {
@@ -1252,7 +1230,9 @@ int dsdb_recyclebin_enabled(struct ldb_module *module, bool *enabled)
 
 	GUID_from_string(DS_GUID_FEATURE_RECYCLE_BIN, &recyclebin_guid);
 
-	ret = dsdb_check_optional_feature(module, recyclebin_guid, enabled);
+	ret = dsdb_check_forest_optional_feature(module,
+						 recyclebin_guid,
+						 enabled);
 	if (ret != LDB_SUCCESS) {
 		ldb_asprintf_errstring(ldb, "Could not verify if Recycle Bin is enabled \n");
 		return ret;
