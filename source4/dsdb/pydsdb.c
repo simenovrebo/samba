@@ -1208,6 +1208,47 @@ static PyObject *py_dsdb_am_rodc(PyObject *self, PyObject *args)
 	return PyBool_FromLong(am_rodc);
 }
 
+static PyObject *py_dsdb_dsa_recyclebin_enabled(PyObject *self, PyObject *args)
+{
+	PyObject *py_ldb = NULL;
+	struct ldb_context *ldb = NULL;
+	bool enabled = false;
+	bool ok;
+	int ret;
+
+	ok = PyArg_ParseTuple(args, "O", &py_ldb);
+	if (!ok) {
+		return NULL;
+	}
+
+	PyErr_LDB_OR_RAISE(py_ldb, ldb);
+
+	ret = dsdb_dsa_recyclebin_enabled(ldb, &enabled);
+	PyErr_LDB_ERROR_IS_ERR_RAISE(py_ldb_get_exception(), ret, ldb);
+
+	return PyBool_FromLong(enabled);
+}
+
+static PyObject *py_dsdb_dsa_enable_recyclebin(PyObject *self, PyObject *args)
+{
+	PyObject *py_ldb = NULL;
+	struct ldb_context *ldb = NULL;
+	bool ok;
+	int ret;
+
+	ok = PyArg_ParseTuple(args, "O", &py_ldb);
+	if (!ok) {
+		return NULL;
+	}
+
+	PyErr_LDB_OR_RAISE(py_ldb, ldb);
+
+	ret = dsdb_dsa_enable_recyclebin(ldb);
+	PyErr_LDB_ERROR_IS_ERR_RAISE(py_ldb_get_exception(), ret, ldb);
+
+	Py_RETURN_NONE;
+}
+
 /*
   call into samdb_is_pdc()
  */
@@ -1764,6 +1805,15 @@ static PyMethodDef py_dsdb_methods[] = {
 	{ "_am_rodc",
 		(PyCFunction)py_dsdb_am_rodc, METH_VARARGS,
 		NULL },
+	{ "_dsdb_dsa_recyclebin_enabled",
+		(PyCFunction)py_dsdb_dsa_recyclebin_enabled, METH_VARARGS,
+		"_dsdb_dsa_recyclebin_enabled(samdb) -> bool\n"
+		"Is the Recycle Bin enabled on the nTDSDSA object of this DC?" },
+	{ "_dsdb_dsa_enable_recyclebin",
+		(PyCFunction)py_dsdb_dsa_enable_recyclebin, METH_VARARGS,
+		"_dsdb_dsa_enable_recyclebin(samdb)\n"
+		"Enable the Recycle Bin as replication from a DC that has it "
+		"enabled does." },
 	{ "_am_pdc",
 		(PyCFunction)py_dsdb_am_pdc, METH_VARARGS,
 		NULL },

@@ -1905,6 +1905,254 @@ int samdb_find_ntdsguid_for_computer(struct ldb_context *ldb, struct ldb_dn *com
 }
 
 /*
+ * Find the object of the Recycle Bin optional feature
+ */
+static int dsdb_recyclebin_feature_dn(struct ldb_context *ldb,
+				      TALLOC_CTX *mem_ctx,
+				      struct ldb_dn **_feature_dn)
+{
+	static const char *const attrs[] = {NULL};
+	struct ldb_dn *config_dn = ldb_get_config_basedn(ldb);
+	struct ldb_result *res = NULL;
+	int ret;
+
+	if (config_dn == NULL) {
+		return LDB_ERR_NO_SUCH_OBJECT;
+	}
+
+	ret = dsdb_search(ldb,
+			  mem_ctx,
+			  &res,
+			  config_dn,
+			  LDB_SCOPE_SUBTREE,
+			  attrs,
+			  0,
+			  "(&(objectClass=msDS-OptionalFeature)"
+			  "(msDS-OptionalFeatureGUID=%s))",
+			  DS_GUID_FEATURE_RECYCLE_BIN);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+	if (res->count != 1) {
+		TALLOC_FREE(res);
+		return LDB_ERR_NO_SUCH_OBJECT;
+	}
+
+	*_feature_dn = talloc_move(mem_ctx, &res->msgs[0]->dn);
+	TALLOC_FREE(res);
+
+	return LDB_SUCCESS;
+}
+
+static int dsdb_feature_enabled_on(struct ldb_context *ldb,
+				   struct ldb_dn *dn,
+				   struct ldb_dn *feature_dn,
+				   bool *_enabled)
+{
+	static const char *const attrs[] = {"msDS-EnabledFeature", NULL};
+	TALLOC_CTX *frame = talloc_stackframe();
+	struct ldb_message_element *el = NULL;
+	struct ldb_result *res = NULL;
+	unsigned int i;
+	int ret;
+
+	*_enabled = false;
+
+	ret = dsdb_search_dn(ldb, frame, &res, dn, attrs, 0);
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+
+	el = ldb_msg_find_element(res->msgs[0], "msDS-EnabledFeature");
+	if (el == NULL) {
+		goto done;
+	}
+
+	for (i = 0; i < el->num_values; i++) {
+		struct ldb_dn *enabled_dn = NULL;
+		int cmp;
+
+		enabled_dn = ldb_dn_from_ldb_val(frame, ldb, &el->values[i]);
+		if (enabled_dn == NULL) {
+			ret = ldb_oom(ldb);
+			goto done;
+		}
+
+		cmp = ldb_dn_compare(enabled_dn, feature_dn);
+		if (cmp == 0) {
+			*_enabled = true;
+			break;
+		}
+	}
+done:
+	TALLOC_FREE(frame);
+	return ret;
+}
+
+/*
+ * Is the Recycle Bin optional feature enabled on this DC, which means
+ * that it is in msDS-EnabledFeature of our nTDSDSA object
+ * (IsRecycleBinEnabled() in MS-DRSR 5.104)? This is what we tell our
+ * replication partners in DsBind. The DC that enables the feature sets
+ * it there and on CN=Partitions, and the other DCs follow when they
+ * replicate from a DC that has it (dsdb_dsa_enable_recyclebin()).
+ */
+int dsdb_dsa_recyclebin_enabled(struct ldb_context *ldb, bool *_enabled)
+{
+	TALLOC_CTX *frame = talloc_stackframe();
+	struct ldb_dn *feature_dn = NULL;
+	struct ldb_dn *ntds_dn = NULL;
+	int ret;
+
+	*_enabled = false;
+
+	ret = dsdb_recyclebin_feature_dn(ldb, frame, &feature_dn);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		/* A schema without the feature */
+		ret = LDB_SUCCESS;
+		goto done;
+	}
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+
+	ntds_dn = samdb_ntds_settings_dn(ldb, frame);
+	if (ntds_dn == NULL) {
+		ret = ldb_operr(ldb);
+		goto done;
+	}
+
+	ret = dsdb_feature_enabled_on(ldb, ntds_dn, feature_dn, _enabled);
+done:
+	TALLOC_FREE(frame);
+	return ret;
+}
+
+/*
+ * Is the Recycle Bin optional feature enabled for the forest, in
+ * msDS-EnabledFeature of CN=Partitions? This is what decides if
+ * deleted objects are kept as deleted-objects or recycled.
+ */
+int dsdb_forest_recyclebin_enabled(struct ldb_context *ldb, bool *_enabled)
+{
+	TALLOC_CTX *frame = talloc_stackframe();
+	struct ldb_dn *feature_dn = NULL;
+	struct ldb_dn *partitions_dn = NULL;
+	int ret;
+
+	*_enabled = false;
+
+	ret = dsdb_recyclebin_feature_dn(ldb, frame, &feature_dn);
+	if (ret == LDB_ERR_NO_SUCH_OBJECT) {
+		/* A schema without the feature */
+		ret = LDB_SUCCESS;
+		goto done;
+	}
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+
+	partitions_dn = samdb_partitions_dn(ldb, frame);
+	if (partitions_dn == NULL) {
+		ret = ldb_operr(ldb);
+		goto done;
+	}
+
+	ret = dsdb_feature_enabled_on(ldb,
+				      partitions_dn,
+				      feature_dn,
+				      _enabled);
+done:
+	TALLOC_FREE(frame);
+	return ret;
+}
+
+/*
+ * Enable the Recycle Bin optional feature on this DC because a
+ * replication partner has it enabled: add it to msDS-EnabledFeature of
+ * CN=Partitions and of our nTDSDSA object, where it is not there
+ * already (EnableRecycleBin() in MS-DRSR 4.1.10.6.2).
+ */
+int dsdb_dsa_enable_recyclebin(struct ldb_context *ldb)
+{
+	TALLOC_CTX *frame = talloc_stackframe();
+	struct ldb_dn *feature_dn = NULL;
+	struct ldb_dn *dns[2] = {};
+	const char *feature = NULL;
+	bool in_transaction = false;
+	size_t i;
+	int ret;
+
+	ret = dsdb_recyclebin_feature_dn(ldb, frame, &feature_dn);
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+	feature = ldb_dn_get_linearized(feature_dn);
+	if (feature == NULL) {
+		ret = ldb_oom(ldb);
+		goto done;
+	}
+
+	dns[0] = samdb_partitions_dn(ldb, frame);
+	dns[1] = samdb_ntds_settings_dn(ldb, frame);
+	if (dns[0] == NULL || dns[1] == NULL) {
+		ret = ldb_operr(ldb);
+		goto done;
+	}
+
+	ret = ldb_transaction_start(ldb);
+	if (ret != LDB_SUCCESS) {
+		goto done;
+	}
+	in_transaction = true;
+
+	for (i = 0; i < ARRAY_SIZE(dns); i++) {
+		struct ldb_message *msg = NULL;
+		bool enabled = false;
+
+		ret = dsdb_feature_enabled_on(ldb,
+					      dns[i],
+					      feature_dn,
+					      &enabled);
+		if (ret != LDB_SUCCESS) {
+			goto done;
+		}
+		if (enabled) {
+			continue;
+		}
+
+		msg = ldb_msg_new(frame);
+		if (msg == NULL) {
+			ret = ldb_oom(ldb);
+			goto done;
+		}
+		msg->dn = dns[i];
+
+		ret = ldb_msg_append_string(msg,
+					    "msDS-EnabledFeature",
+					    feature,
+					    LDB_FLAG_MOD_ADD);
+		if (ret != LDB_SUCCESS) {
+			goto done;
+		}
+
+		ret = dsdb_modify(ldb, msg, DSDB_FLAG_AS_SYSTEM);
+		if (ret != LDB_SUCCESS) {
+			goto done;
+		}
+	}
+
+	in_transaction = false;
+	ret = ldb_transaction_commit(ldb);
+done:
+	if (in_transaction) {
+		ldb_transaction_cancel(ldb);
+	}
+	TALLOC_FREE(frame);
+	return ret;
+}
+
+/*
   find a 'reference' DN that points at another object
   (eg. serverReference, rIDManagerReference etc)
  */
