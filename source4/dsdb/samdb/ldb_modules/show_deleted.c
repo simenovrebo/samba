@@ -214,10 +214,10 @@ static int show_deleted_init(struct ldb_module *module)
  */
 static int show_deleted_start_transaction(struct ldb_module *module)
 {
+	void *private_data = ldb_module_get_private(module);
 	struct show_deleted_state *state = NULL;
 
-	state = talloc_get_type(ldb_module_get_private(module),
-				struct show_deleted_state);
+	state = talloc_get_type(private_data, struct show_deleted_state);
 	if (state != NULL && !state->recycle_bin_enabled) {
 		state->need_refresh = true;
 	}
