@@ -1277,6 +1277,7 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
                                     scope=ldb.SCOPE_SUBTREE, attrs=["objectGUID"],
                                     controls=["extended_dn:1:1",
                                               "search_options:1:2",
+                                              "show_deactivated_link:0",
                                               "paged_results:1:1000"])
         except ldb.LdbError as e9:
             (enum, estr) = e9.args
@@ -1732,6 +1733,7 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
         dn = ldb.Dn(self.samdb, "<GUID=%s>" % guid_str)
         res = self.samdb.search(base=dn, scope=ldb.SCOPE_BASE, attrs=[attr],
                                 controls=["search_options:1:2",
+                                          "show_deactivated_link:0",
                                           "show_recycled:1"])
         msg = res[0]
         nmsg = ldb.Message()
