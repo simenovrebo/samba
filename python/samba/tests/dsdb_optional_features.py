@@ -297,6 +297,145 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
         self.samdb.delete(group)
         self.assert_dbcheck_clean()
 
+    def link_search(self, expression, controls=None, attrs=None):
+        return self.samdb.search(base=self.samdb.domain_dn(),
+                                 scope=ldb.SCOPE_SUBTREE,
+                                 expression=expression,
+                                 attrs=attrs or ["cn"],
+                                 controls=controls or [])
+
+    def assert_found(self, expression, names, controls=None):
+        res = self.link_search(expression, controls)
+        found = sorted(str(m["cn"][0]).split("\n")[0] for m in res)
+        self.assertEqual(found, sorted(names),
+                         f"{expression} with {controls}")
+
+    def link_names(self, expression, attr, controls=None):
+        res = self.link_search(expression, controls, [attr])
+        self.assertEqual(len(res), 1, f"{expression} with {controls}")
+        if attr not in res[0]:
+            return []
+        dns = [ldb.Dn(self.samdb, str(v)) for v in res[0][attr]]
+        return sorted(dn.get_rdn_value().split("\n")[0] for dn in dns)
+
+    def test_5_deactivated_links(self):
+        """Links to and from deleted-objects are only visible with
+        LDAP_SERVER_SHOW_DEACTIVATED_LINK_OID, in the attributes and in
+        the filter (MS-ADTS 3.1.1.3.4.1.25), as measured on Windows
+        Server 2025"""
+        samdb = self.samdb
+        domain_dn = samdb.domain_dn()
+        group = f"CN=lnkgroup,CN=Users,{domain_dn}"
+        gone = f"CN=lnkgone,CN=Users,{domain_dn}"
+        show_del = ["show_deleted:1"]
+        show_links = ["show_deactivated_link:1"]
+        show_both = show_del + show_links
+
+        res = samdb.search(base="", scope=ldb.SCOPE_BASE,
+                           attrs=["supportedControl"])
+        self.assertIn("1.2.840.113556.1.4.2065",
+                      [str(c) for c in res[0]["supportedControl"]])
+
+        samdb.add({"dn": group,
+                   "objectclass": "group",
+                   "sAMAccountName": "lnkgroup"})
+        samdb.add({"dn": f"CN=lnkonly,CN=Users,{domain_dn}",
+                   "objectclass": "group",
+                   "sAMAccountName": "lnkonly"})
+        for name in ["lnklive", "lnkgone"]:
+            samdb.add({"dn": f"CN={name},CN=Users,{domain_dn}",
+                       "objectclass": "user",
+                       "sAMAccountName": name})
+        samdb.add_remove_group_members("lnkgroup", ["lnklive", "lnkgone"],
+                                       add_members_operation=True)
+        samdb.add_remove_group_members("lnkonly", ["lnkgone"],
+                                       add_members_operation=True)
+        res = samdb.search(base=gone, scope=ldb.SCOPE_BASE,
+                           attrs=["objectGUID"])
+        guid = str(ndr_unpack(misc.GUID, res[0]["objectGUID"][0]))
+        samdb.delete(gone)
+
+        res = samdb.search(base=f"<GUID={guid}>", scope=ldb.SCOPE_BASE,
+                           attrs=[], controls=show_del)
+        deleted_dn = ldb.binary_encode(str(res[0].dn))
+
+        is_group = "(cn=lnkgroup)"
+        is_gone = f"(objectGUID={guid})"
+        by_guid = f"(member=<GUID={guid}>)"
+        by_dn = f"(member={deleted_dn})"
+        of_group = f"(memberOf={group})"
+
+        # The values
+        self.assertEqual(self.link_names(is_group, "member"), ["lnklive"])
+        self.assertEqual(self.link_names(is_group, "member", show_del),
+                         ["lnklive"])
+        self.assertEqual(self.link_names(is_group, "member", show_links),
+                         ["lnkgone", "lnklive"])
+        self.assertEqual(self.link_names(is_group, "member",
+                                         ["reveal_internals:0"]),
+                         ["lnkgone", "lnklive"])
+        self.assertEqual(self.link_names("(cn=lnkonly)", "member"), [])
+        self.assertEqual(self.link_names(is_gone, "memberOf", show_del), [])
+        self.assertEqual(self.link_names(is_gone, "memberOf", show_both),
+                         ["lnkgroup", "lnkonly"])
+
+        # The filter
+        for controls in ([], show_del):
+            self.assert_found(by_guid, [], controls)
+            self.assert_found(by_dn, [], controls)
+            self.assert_found(f"(&{is_group}(!{by_guid}))", ["lnkgroup"],
+                              controls)
+            self.assert_found(f"(&{is_group}(!{by_dn}))", ["lnkgroup"],
+                              controls)
+            self.assert_found(of_group, ["lnklive"], controls)
+            self.assert_found("(&(cn=lnkonly)(member=*))", [], controls)
+            self.assert_found("(&(cn=lnkonly)(!(member=*)))", ["lnkonly"],
+                              controls)
+        self.assert_found(f"(&{is_gone}(memberOf=*))", [], show_del)
+        self.assert_found(f"(&{is_gone}(!(memberOf=*)))", ["lnkgone"],
+                          show_del)
+
+        self.assert_found(by_guid, ["lnkgroup", "lnkonly"], show_links)
+        self.assert_found(by_dn, ["lnkgroup", "lnkonly"], show_links)
+        self.assert_found(f"(&{is_group}(!{by_guid}))", [], show_links)
+        self.assert_found("(&(cn=lnkonly)(member=*))", ["lnkonly"],
+                          show_links)
+        self.assert_found(of_group, ["lnklive"], show_links)
+        self.assert_found(of_group, ["lnkgone", "lnklive"], show_both)
+        self.assert_found(f"(&{is_gone}(memberOf=*))", ["lnkgone"],
+                          show_both)
+        self.assert_found(f"(&{is_gone}(!(memberOf=*)))", [], show_both)
+
+        # Only the requested attributes are returned
+        res = self.link_search(f"(&{is_group}(!{by_guid}))")
+        self.assertEqual(len(res), 1)
+        self.assertEqual([k for k in res[0].keys() if k != "dn"], ["cn"])
+        res = self.link_search(f"(&(member=*){is_group})", attrs=["member"])
+        self.assertEqual([k for k in res[0].keys() if k != "dn"],
+                         ["member"])
+        self.assertEqual(len(res[0]["member"]), 1)
+
+        self.assert_dbcheck_clean()
+
+        # The links are visible again once the object is undeleted
+        res = samdb.search(base=f"<GUID={guid}>", scope=ldb.SCOPE_BASE,
+                           attrs=[], controls=show_del)
+        msg = ldb.Message()
+        msg.dn = res[0].dn
+        msg["isDeleted"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE,
+                                              "isDeleted")
+        msg["distinguishedName"] = ldb.MessageElement(
+            [gone], ldb.FLAG_MOD_REPLACE, "distinguishedName")
+        samdb.modify(msg, ["show_deleted:1"])
+
+        self.assertEqual(self.link_names(is_group, "member"),
+                         ["lnkgone", "lnklive"])
+        self.assertEqual(self.link_names("(cn=lnkgone)", "memberOf"),
+                         ["lnkgroup", "lnkonly"])
+        self.assert_found(by_guid, ["lnkgroup", "lnkonly"])
+        self.assert_found(of_group, ["lnkgone", "lnklive"])
+        self.assert_dbcheck_clean()
+
     def assert_dbcheck_clean(self):
         (result, out, err) = self.run_command(
             f"samba-tool dbcheck --cross-ncs -H {self.sam_path()}")
