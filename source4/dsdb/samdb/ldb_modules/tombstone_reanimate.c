@@ -225,12 +225,23 @@ static int tr_prepare_attributes(struct tr_context *ac)
 	/* - remove distinguishedName - we don't need it */
 	ldb_msg_remove_attr(ac->mod_msg, "distinguishedName");
 
-	/* remove isRecycled */
-	ret = ldb_msg_add_empty(ac->mod_msg, "isRecycled",
-				LDB_FLAG_MOD_DELETE, NULL);
-	if (ret != LDB_SUCCESS) {
-		ldb_asprintf_errstring(ldb, "Failed to reset isRecycled attribute: %s", ldb_strerror(ret));
-		return LDB_ERR_OPERATIONS_ERROR;
+	/*
+	 * remove isRecycled, which a deleted-object with the Recycle Bin
+	 * enabled doesn't have
+	 */
+	el = ldb_msg_find_element(ac->search_msg, "isRecycled");
+	if (el != NULL) {
+		ret = ldb_msg_add_empty(ac->mod_msg,
+					"isRecycled",
+					LDB_FLAG_MOD_DELETE,
+					NULL);
+		if (ret != LDB_SUCCESS) {
+			ldb_asprintf_errstring(
+				ldb,
+				"Failed to reset isRecycled attribute: %s",
+				ldb_strerror(ret));
+			return LDB_ERR_OPERATIONS_ERROR;
+		}
 	}
 
 	/* objectClass is USER */
