@@ -37,6 +37,7 @@ jobs:
         samba4.ldap.linked_attributes.python
         samba.tests.uptodateness
         samba4.blackbox.dbcheck[(]rodc[)]
+        samba.tests.samba_tool.visualize_drs[(]vampire_dc[)]
     steps:
       - name: Host info
         run: |
