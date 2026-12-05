@@ -73,6 +73,7 @@ static WERROR dcesrv_drsuapi_DsBind(struct dcesrv_call_state *dce_call, TALLOC_C
 	uint32_t repl_epoch;
 	uint32_t supported_extensions;
 	uint32_t req_length;
+	bool recyclebin_enabled = false;
 	int ret;
 	WERROR werr;
 
@@ -244,6 +245,21 @@ static WERROR dcesrv_drsuapi_DsBind(struct dcesrv_call_state *dce_call, TALLOC_C
 
 		local_info->info.info48.supported_extensions_ext = 0;
 		local_info->info.info48.supported_extensions_ext |= DRSUAPI_SUPPORTED_EXTENSION_LH_BETA2;
+
+		/*
+		 * This makes the DCs that replicate from us enable the
+		 * Recycle Bin too (MS-DRSR 4.1.10.6.1)
+		 */
+		ret = dsdb_dsa_recyclebin_enabled(b_state->sam_ctx,
+						  &recyclebin_enabled);
+		if (ret != LDB_SUCCESS) {
+			DBG_WARNING("Failed to check the Recycle Bin: %s\n",
+				    ldb_errstring(b_state->sam_ctx));
+		}
+		if (recyclebin_enabled) {
+			local_info->info.info48.supported_extensions_ext |=
+				DRSUAPI_SUPPORTED_EXTENSION_RECYCLE_BIN;
+		}
 
 		/*
 		 * find out the guid of our own site
