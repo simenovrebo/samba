@@ -413,6 +413,14 @@ struct dsdb_extended_dn_store_format {
 
 #define DSDB_FULL_JOIN_REPLICATION_COMPLETED_OPAQUE_NAME "DSDB_FULL_JOIN_REPLICATION_COMPLETED"
 
+/*
+ * Set by the join code while it replicates from a DC that has the
+ * Recycle Bin enabled: CN=Partitions, which tells us so, is only
+ * complete at the end of that replication.
+ */
+#define DSDB_SOURCE_RECYCLEBIN_ENABLED_OPAQUE_NAME \
+	"DSDB_SOURCE_RECYCLEBIN_ENABLED"
+
 #define DSDB_OPAQUE_ENCRYPTED_CONNECTION_STATE_NAME "DSDB_OPAQUE_ENCRYPTED_CONNECTION_STATE_MSG"
 struct dsdb_encrypted_connection_state {
 	bool using_encrypted_connection;

@@ -196,6 +196,22 @@ static bool replmd_recyclebin_enabled(struct ldb_module *module)
 	struct replmd_private *replmd_private =
 		talloc_get_type_abort(ldb_module_get_private(module),
 				      struct replmd_private);
+	struct ldb_context *ldb = ldb_module_get_ctx(module);
+	void *opaque = NULL;
+	unsigned long long *source_enabled = NULL;
+
+	/*
+	 * While joining we only know from the DC we replicate from that
+	 * the Recycle Bin is enabled: its link on CN=Partitions is applied
+	 * at the end of the transaction, after the deleted-objects that
+	 * must not be recycled.
+	 */
+	opaque = ldb_get_opaque(ldb,
+				DSDB_SOURCE_RECYCLEBIN_ENABLED_OPAQUE_NAME);
+	source_enabled = talloc_get_type(opaque, unsigned long long);
+	if (source_enabled != NULL && *source_enabled != 0) {
+		return true;
+	}
 
 	/*
 	 * only lookup the recycle-bin state once per replication, then cache

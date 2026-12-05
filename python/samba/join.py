@@ -50,6 +50,8 @@ from samba.common import get_string
 from samba.netcmd import CommandError
 from samba import dsdb, functional_level
 
+RECYCLE_BIN_FEATURE_GUID = "766ddcd8-acd0-445e-f3b9-a7f9b6744f2a"
+
 
 class DCJoinException(Exception):
 
@@ -985,10 +987,44 @@ class DCJoinContext(object):
             repl = drs_utils.drs_SecretFilter(repl)
         return repl
 
+    def source_recyclebin_enabled(ctx):
+        """Has the DC we replicate from the Recycle Bin enabled?"""
+        partitions_dn = "CN=Partitions,%s" % ctx.config_dn
+        res = ctx.samdb.search(base=partitions_dn,
+                               scope=ldb.SCOPE_BASE,
+                               attrs=["msDS-EnabledFeature"])
+        if len(res) != 1:
+            return False
+
+        for feature_dn in res[0].get("msDS-EnabledFeature", []):
+            feature = ctx.samdb.search(base=get_string(feature_dn),
+                                       scope=ldb.SCOPE_BASE,
+                                       attrs=["msDS-OptionalFeatureGUID"])
+            if len(feature) != 1:
+                continue
+            guid_blob = feature[0].get("msDS-OptionalFeatureGUID", idx=0)
+            if guid_blob is None:
+                continue
+            guid = ndr_unpack(misc.GUID, guid_blob)
+            if str(guid) == RECYCLE_BIN_FEATURE_GUID:
+                return True
+
+        return False
+
     def join_replicate(ctx):
         """Replicate the SAM."""
 
         ctx.logger.info("Starting replication")
+
+        # The Recycle Bin is enabled by a link on CN=Partitions, which
+        # is only applied when the transaction below is committed. Tell
+        # the database now, so the deleted-objects we replicate are not
+        # turned into recycled-objects.
+        source_recyclebin = ctx.source_recyclebin_enabled()
+        if source_recyclebin:
+            ctx.logger.info("The Recycle Bin is enabled on %s" % ctx.server)
+            ctx.local_samdb.set_opaque(
+                dsdb.DSDB_SOURCE_RECYCLEBIN_ENABLED_OPAQUE_NAME, 1)
 
         # A global transaction is started so that linked attributes
         # are applied at the very end, once all partitions are
@@ -1129,6 +1165,9 @@ class DCJoinContext(object):
             ctx.local_samdb.transaction_commit()
             ctx.local_samdb.set_opaque(dsdb.DSDB_FULL_JOIN_REPLICATION_COMPLETED_OPAQUE_NAME,
                                        0)
+            if source_recyclebin:
+                ctx.local_samdb.set_opaque(
+                    dsdb.DSDB_SOURCE_RECYCLEBIN_ENABLED_OPAQUE_NAME, 0)
             ctx.logger.info("Committed SAM database")
 
         # A large replication may have caused our LDB connection to the
