@@ -23,6 +23,8 @@ import time
 from ldb import SCOPE_BASE, LdbError
 
 from samba import nttime2unix, dsdb
+from samba.dcerpc import misc
+from samba.ndr import ndr_unpack
 from samba.netcmd import CommandError
 from samba.samdb import SamDB
 from samba.kcc import KCC
@@ -72,21 +74,54 @@ def get_partition(samdb, part):
     return part
 
 
+def get_invocation_ids(samdb):
+    """Map the invocationId of each DSA to the DN of its NTDS Settings.
+
+    The DSAs are read with one search, instead of one search per
+    invocationId with the GUID as a string in the filter: Windows does
+    not match that.
+    """
+    invocation_ids = {}
+    res = samdb.search(base=samdb.get_config_basedn(),
+                       expression="(&(objectClass=nTDSDSA)(invocationId=*))",
+                       attrs=["invocationId"])
+    for msg in res:
+        guid = ndr_unpack(misc.GUID, msg["invocationId"][0])
+        invocation_ids[str(guid)] = str(msg.dn)
+    return invocation_ids
+
+
+def get_rodcs(samdb, dsas):
+    """Find the DSAs that are RODCs.
+
+    An RODC makes no originating changes, so no DSA has it in its
+    uptodateness vector.
+    """
+    rodcs = set()
+    for dsa_dn in dsas:
+        try:
+            res = samdb.search(base="CN=NTDS Settings,%s" % dsa_dn,
+                               scope=SCOPE_BASE,
+                               attrs=["msDS-isRODC"])
+        except LdbError:
+            continue
+        is_rodc = str(res[0].get("msDS-isRODC", idx=0))
+        if is_rodc.upper() == "TRUE":
+            rodcs.add(dsa_dn)
+    return rodcs
+
+
 def get_utdv(samdb, dn):
     """This finds the uptodateness vector in the database."""
     cursors = []
-    config_dn = samdb.get_config_basedn()
+    invocation_ids = get_invocation_ids(samdb)
     for c in dsdb._dsdb_load_udv_v2(samdb, dn):
         inv_id = str(c.source_dsa_invocation_id)
-        res = samdb.search(base=config_dn,
-                           expression=("(&(invocationId=%s)"
-                                       "(objectClass=nTDSDSA))" % inv_id),
-                           attrs=["distinguishedName", "invocationId"])
-        try:
-            settings_dn = str(res[0]["distinguishedName"][0])
-            prefix, dsa_dn = settings_dn.split(',', 1)
-        except IndexError as e:
+        settings_dn = invocation_ids.get(inv_id)
+        if settings_dn is None:
+            # not the current invocationId of any DSA
             continue
+        prefix, dsa_dn = settings_dn.split(',', 1)
         if prefix != 'CN=NTDS Settings':
             raise CommandError("Expected NTDS Settings DN, got %s" %
                                settings_dn)
@@ -132,9 +167,16 @@ def get_utdv_edges(local_kcc, dsas, part_dn, lp, creds):
     return utdv_edges
 
 
-def get_utdv_distances(utdv_edges, dsas):
+def get_utdv_distances(utdv_edges, dsas, rodcs=()):
+    """How far each DSA is behind each DSA that makes changes.
+
+    RODCs are not expected in the vectors of the other DSAs, but they
+    are still measured against the writable ones.
+    """
     distances = {}
     for dn1 in dsas:
+        if dn1 in rodcs:
+            continue
         try:
             peak = utdv_edges[dn1][dn1]
         except KeyError as e:
@@ -163,7 +205,12 @@ def get_utdv_max_distance(distances):
     return max_distance
 
 
-def get_utdv_summary(distances, filters=None):
+def get_utdv_summary(distances, filters=None, num_dsas=None):
+    """Summarise the distances.
+
+    :param num_dsas: the number of DSAs that should have a distance to
+        each DSA in distances, when that includes RODCs.
+    """
     maximum = failure = 0
     median = 0.0  # could be average of 2 median values
     values = []
@@ -186,7 +233,9 @@ def get_utdv_summary(distances, filters=None):
             median = values[index]
             median = float(median)  # ensure median is always a float like 1.0
         # if value not exist, that's a failure
-        expected_length = len(distances) * (len(distances) - 1)
+        if num_dsas is None:
+            num_dsas = len(distances)
+        expected_length = len(distances) * (num_dsas - 1)
         failure = expected_length - length
 
     summary = {

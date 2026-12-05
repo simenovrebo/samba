@@ -45,6 +45,7 @@ from samba.uptodateness import (
     get_utdv_distances,
     get_utdv_summary,
     get_kcc_and_dsas,
+    get_rodcs,
 )
 from samba.common import get_string
 from samba.samdb import get_default_backend_store
@@ -825,6 +826,7 @@ class cmd_drs_uptodateness(Command):
         creds = credopts.get_credentials(lp, fallback_machine=True)
         local_kcc, dsas = get_kcc_and_dsas(H, lp, creds)
         samdb = local_kcc.samdb
+        rodcs = get_rodcs(samdb, dsas)
         short_partitions, _ = get_partition_maps(samdb)
         if partition:
             if partition in short_partitions:
@@ -844,8 +846,10 @@ class cmd_drs_uptodateness(Command):
         partitions_summaries = {}
         for part_name, part_dn in short_partitions.items():
             utdv_edges = get_utdv_edges(local_kcc, dsas, part_dn, lp, creds)
-            distances = get_utdv_distances(utdv_edges, dsas)
-            summary = get_utdv_summary(distances, filters=filters)
+            distances = get_utdv_distances(utdv_edges, dsas, rodcs)
+            summary = get_utdv_summary(distances,
+                                       filters=filters,
+                                       num_dsas=len(dsas))
             partitions_distances[part_name] = distances
             partitions_summaries[part_name] = summary
 
