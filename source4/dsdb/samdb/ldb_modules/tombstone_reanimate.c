@@ -193,6 +193,58 @@ static int tr_do_down_req(struct tr_context *ac, struct ldb_request *down_req)
 	return ret;
 }
 
+/*
+ * Set the default values of a user object that it doesn't have: a
+ * tombstone or recycled-object lost them, while a deleted-object with
+ * the Recycle Bin enabled kept them.
+ */
+static int tr_set_user_defaults(struct tr_context *ac)
+{
+	struct ldb_context *ldb = ldb_module_get_ctx(ac->module);
+	struct ldb_message *defaults = NULL;
+	unsigned int i;
+	int ret;
+
+	defaults = ldb_msg_new(ac);
+	if (defaults == NULL) {
+		return ldb_oom(ldb);
+	}
+
+	ret = dsdb_user_obj_set_defaults(ldb, defaults, NULL);
+	if (ret != LDB_SUCCESS) {
+		return ret;
+	}
+
+	for (i = 0; i < defaults->num_elements; i++) {
+		struct ldb_message_element *el = &defaults->elements[i];
+
+		if (ldb_msg_find_element(ac->search_msg, el->name) != NULL) {
+			continue;
+		}
+		if (ldb_msg_find_element(ac->mod_msg, el->name) != NULL) {
+			continue;
+		}
+
+		ret = ldb_msg_add(ac->mod_msg, el, el->flags);
+		if (ret != LDB_SUCCESS) {
+			return ret;
+		}
+
+		if (ldb_attr_cmp(el->name, "pwdLastSet") == 0) {
+			ret = ldb_request_add_control(
+				ac->mod_req,
+				DSDB_CONTROL_PASSWORD_DEFAULT_LAST_SET_OID,
+				false,
+				NULL);
+			if (ret != LDB_SUCCESS) {
+				return ret;
+			}
+		}
+	}
+
+	return LDB_SUCCESS;
+}
+
 static int tr_prepare_attributes(struct tr_context *ac)
 {
 	struct ldb_context *ldb = ldb_module_get_ctx(ac->module);
@@ -250,8 +302,10 @@ static int tr_prepare_attributes(struct tr_context *ac)
 		/* restoring 'user' instance attribute is heavily borrowed from samldb.c */
 
 		/* Default values */
-		ret = dsdb_user_obj_set_defaults(ldb, ac->mod_msg, ac->mod_req);
-		if (ret != LDB_SUCCESS) return ret;
+		ret = tr_set_user_defaults(ac);
+		if (ret != LDB_SUCCESS) {
+			return ret;
+		}
 
 		/* "userAccountControl" must exists on deleted object */
 		user_account_control = ldb_msg_find_attr_as_uint(ac->search_msg,
@@ -313,13 +367,30 @@ static int tr_prepare_attributes(struct tr_context *ac)
 					 "reanimate: Failed to add sAMAccountType to restored object.");
 		}
 
-		/* Default values set by Windows */
-		ret = samdb_find_or_add_attribute(ldb, ac->mod_msg,
-						  "adminCount", "0");
-		if (ret != LDB_SUCCESS) return ret;
-		ret = samdb_find_or_add_attribute(ldb, ac->mod_msg,
-						  "operatorCount", "0");
-		if (ret != LDB_SUCCESS) return ret;
+		/*
+		 * Default values set by Windows, unless the object kept them
+		 * as a deleted-object
+		 */
+		el = ldb_msg_find_element(ac->search_msg, "adminCount");
+		if (el == NULL) {
+			ret = samdb_find_or_add_attribute(ldb,
+							  ac->mod_msg,
+							  "adminCount",
+							  "0");
+			if (ret != LDB_SUCCESS) {
+				return ret;
+			}
+		}
+		el = ldb_msg_find_element(ac->search_msg, "operatorCount");
+		if (el == NULL) {
+			ret = samdb_find_or_add_attribute(ldb,
+							  ac->mod_msg,
+							  "operatorCount",
+							  "0");
+			if (ret != LDB_SUCCESS) {
+				return ret;
+			}
+		}
 	}
 
 	/* - restore objectCategory if not present */
