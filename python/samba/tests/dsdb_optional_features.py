@@ -225,7 +225,28 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
         self.assertEqual(str(res[0]["msDS-LastKnownRDN"][0]), "rbuser")
 
 
-    def test_3_dbcheck_deleted_object_links(self):
+    def test_3_undelete(self):
+        """A deleted-object has no isRecycled to remove on undeletion"""
+        user = f"CN=rbundel,CN=Users,{self.samdb.domain_dn()}"
+        guid = self.add_and_delete(self.samdb, "rbundel")
+        res = self.find_deleted(self.samdb, guid, ["show_deleted:1"])
+        self.assertNotIn("isRecycled", res[0])
+
+        msg = ldb.Message()
+        msg.dn = res[0].dn
+        msg["isDeleted"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE,
+                                              "isDeleted")
+        msg["distinguishedName"] = ldb.MessageElement(
+            [user], ldb.FLAG_MOD_REPLACE, "distinguishedName")
+        self.samdb.modify(msg, ["show_deleted:1"])
+
+        res = self.samdb.search(base=user, scope=ldb.SCOPE_BASE,
+                                attrs=["description", "isDeleted"])
+        self.assertNotIn("isDeleted", res[0])
+        self.assertEqual(str(res[0]["description"][0]),
+                         "kept in the recycle bin")
+
+    def test_4_dbcheck_deleted_object_links(self):
         """Deleted-objects keep their links between them, which dbcheck
         must not report"""
         domain_dn = self.samdb.domain_dn()
