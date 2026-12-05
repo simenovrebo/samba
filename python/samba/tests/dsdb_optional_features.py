@@ -436,12 +436,70 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
         self.assert_found(of_group, ["lnkgone", "lnklive"])
         self.assert_dbcheck_clean()
 
+    def test_6_enable_from_replication(self):
+        """Replication from a DC with the Recycle Bin enabled adds it to
+        our nTDSDSA object too (EnableRecycleBin() in MS-DRSR
+        4.1.10.6.2)"""
+        ntds_dn = self.samdb.get_dsServiceName()
+        feature = self.feature_dn("Recycle Bin Feature").lower()
+        self.assertEqual(self.enabled_features(self.partitions_dn()),
+                         [feature])
+        self.assertEqual(self.enabled_features(ntds_dn), [])
+        self.assertFalse(dsdb._dsdb_dsa_recyclebin_enabled(self.samdb))
+
+        for _ in range(2):
+            dsdb._dsdb_dsa_enable_recyclebin(self.samdb)
+            self.assertTrue(dsdb._dsdb_dsa_recyclebin_enabled(self.samdb))
+            self.assertEqual(self.enabled_features(self.partitions_dn()),
+                             [feature])
+            self.assertEqual(self.enabled_features(ntds_dn), [feature])
+
     def assert_dbcheck_clean(self):
         (result, out, err) = self.run_command(
             f"samba-tool dbcheck --cross-ncs -H {self.sam_path()}")
         self.assertEqual(result, 0, f"{out}\n{err}")
         self.assertIn("(0 errors)", out)
         self.assertNotIn("WARNING", out)
+
+
+class RecycleBinFromReplicationTests(OptionalFeatureTestBase):
+    """The Recycle Bin enabled by replication from a DC that has it
+    enabled, before the change of CN=Partitions is replicated (MS-DRSR
+    4.1.10.6.1)"""
+
+    provision_args = "--function-level=2008_R2"
+
+    def test_enable(self):
+        samdb = self.samdb
+        ntds_dn = samdb.get_dsServiceName()
+        feature = self.feature_dn("Recycle Bin Feature").lower()
+        self.assertEqual(self.enabled_features(self.partitions_dn()), [])
+        self.assertEqual(self.enabled_features(ntds_dn), [])
+        self.assertFalse(dsdb._dsdb_dsa_recyclebin_enabled(samdb))
+
+        dsdb._dsdb_dsa_enable_recyclebin(samdb)
+
+        self.assertTrue(dsdb._dsdb_dsa_recyclebin_enabled(samdb))
+        self.assertEqual(self.enabled_features(self.partitions_dn()),
+                         [feature])
+        self.assertEqual(self.enabled_features(ntds_dn), [feature])
+
+        # An object deleted now is a deleted-object, not recycled
+        dn = f"CN=rbrepl,CN=Users,{samdb.domain_dn()}"
+        samdb.add({"dn": dn,
+                   "objectclass": "user",
+                   "sAMAccountName": "rbrepl",
+                   "description": "kept in the recycle bin"})
+        res = samdb.search(base=dn, scope=ldb.SCOPE_BASE,
+                           attrs=["objectGUID"])
+        guid = str(ndr_unpack(misc.GUID, res[0]["objectGUID"][0]))
+        samdb.delete(dn)
+        res = samdb.search(base=f"<GUID={guid}>", scope=ldb.SCOPE_BASE,
+                           attrs=["isRecycled", "description"],
+                           controls=["show_deleted:1"])
+        self.assertNotIn("isRecycled", res[0])
+        self.assertEqual(str(res[0]["description"][0]),
+                         "kept in the recycle bin")
 
 
 class Database32kPagesTests(OptionalFeatureTestBase):
