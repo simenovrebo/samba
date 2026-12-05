@@ -287,13 +287,21 @@ class RecycleBinEnabledElsewhereTests(OptionalFeatureTestBase):
                         "sAMAccountName": "rbmember"})
         self.samdb.add_remove_group_members("rbgroup", ["rbmember"],
                                             add_members_operation=True)
-        self.samdb.delete(user)
-        self.samdb.delete(group)
 
+        # A live group with a deleted member
+        self.samdb.delete(user)
+        self.assert_dbcheck_clean()
+
+        # Both deleted
+        self.samdb.delete(group)
+        self.assert_dbcheck_clean()
+
+    def assert_dbcheck_clean(self):
         (result, out, err) = self.run_command(
             f"samba-tool dbcheck --cross-ncs -H {self.sam_path()}")
         self.assertEqual(result, 0, f"{out}\n{err}")
         self.assertIn("(0 errors)", out)
+        self.assertNotIn("WARNING", out)
 
 
 class Database32kPagesTests(OptionalFeatureTestBase):
