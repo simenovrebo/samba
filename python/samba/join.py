@@ -1397,7 +1397,10 @@ class DCJoinContext(object):
             m["invocationId"] = ldb.MessageElement(ndr_pack(ctx.invocation_id),
                                                    ldb.FLAG_MOD_REPLACE,
                                                    "invocationId")
-            ctx.local_samdb.modify(m)
+
+            # Our nTDSDSA object is part of a read-only replica
+            ro_replica_oid = dsdb.DSDB_CONTROL_DBCHECK_MODIFY_RO_REPLICA
+            ctx.local_samdb.modify(m, ["local_oid:%s:0" % ro_replica_oid])
 
             # Note: as RODC the invocationId is only stored
             # on the RODC itself, the other DCs never see it.
@@ -1409,9 +1412,8 @@ class DCJoinContext(object):
             # This means if the object on a RWDC ever gets a invocationId
             # attribute, it will have version '1' (or higher), which will
             # will overwrite the RODC local value.
-            ctx.local_samdb.set_attribute_replmetadata_version(m.dn,
-                                                               "invocationId",
-                                                               0)
+            ctx.local_samdb.set_attribute_replmetadata_version(
+                m.dn, "invocationId", 0, ro_replica=True)
 
         ctx.logger.info("Setting isSynchronized and dsServiceName")
         m = ldb.Message()

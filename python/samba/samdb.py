@@ -1287,7 +1287,12 @@ schemaUpdateNow: 1
         return None
 
     def set_attribute_replmetadata_version(self, dn, att, value,
-                                           addifnotexist=False):
+                                           addifnotexist=False,
+                                           ro_replica=False):
+        """Set the version of an attribute in replPropertyMetaData.
+
+        :param ro_replica: the object is part of a read-only replica
+        """
         res = self.search(expression="distinguishedName=%s" % dn,
                           scope=ldb.SCOPE_SUBTREE,
                           controls=["search_options:1:2"],
@@ -1339,7 +1344,12 @@ schemaUpdateNow: 1
                 ldb.MessageElement(replBlob,
                                    ldb.FLAG_MOD_REPLACE,
                                    "replPropertyMetaData")
-            self.modify(msg, ["local_oid:1.3.6.1.4.1.7165.4.3.14:0"])
+            controls = ["local_oid:1.3.6.1.4.1.7165.4.3.14:0"]
+            if ro_replica:
+                controls.append(
+                    "local_oid:%s:0" %
+                    dsdb.DSDB_CONTROL_DBCHECK_MODIFY_RO_REPLICA)
+            self.modify(msg, controls)
 
     def write_prefixes_from_schema(self):
         dsdb._dsdb_write_prefixes_from_schema_to_ldb(self)

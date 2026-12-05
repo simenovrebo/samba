@@ -221,6 +221,36 @@ NTSTATUS libnet_vampire_cb_check_options(void *private_data,
 	return NT_STATUS_OK;
 }
 
+/*
+ * Did we ask for a read-only replica, as an RODC does? The objects are
+ * sent with INSTANCE_TYPE_WRITE and must then be stored without it
+ * ([MS-DRSR] 4.1.10.6.5 AdjustInstanceTypeAttrVal). Unlike
+ * DSDB_REPL_FLAG_PARTIAL_REPLICA, DSDB_REPL_FLAG_READ_ONLY_REPLICA does
+ * not mark new partitions as partial (GC) replicas.
+ */
+static bool libnet_vampire_read_only_replica(
+	const struct libnet_BecomeDC_StoreChunk *c)
+{
+	uint32_t replica_flags = 0;
+
+	switch (c->req_level) {
+	case 5:
+		replica_flags = c->req5->replica_flags;
+		break;
+	case 8:
+		replica_flags = c->req8->replica_flags;
+		break;
+	case 10:
+		replica_flags = c->req10->replica_flags;
+		break;
+	default:
+		/* We don't know what was asked for */
+		return false;
+	}
+
+	return (replica_flags & DRSUAPI_DRS_WRIT_REP) == 0;
+}
+
 static WERROR libnet_vampire_cb_apply_schema(struct libnet_vampire_cb_state *s,
 					     const struct libnet_BecomeDC_StoreChunk *c)
 {
@@ -245,8 +275,15 @@ static WERROR libnet_vampire_cb_apply_schema(struct libnet_vampire_cb_state *s,
 	bool ok;
 	uint64_t seq_num = 0;
 	uint32_t cycle_before_switching;
+	uint32_t dsdb_repl_flags = 0;
+	bool read_only_replica = false;
 
 	DEBUG(0,("Analyze and apply schema objects\n"));
+
+	read_only_replica = libnet_vampire_read_only_replica(c);
+	if (read_only_replica) {
+		dsdb_repl_flags |= DSDB_REPL_FLAG_READ_ONLY_REPLICA;
+	}
 
 	s_dsa			= talloc_zero(s, struct repsFromTo1);
 	if (s_dsa == NULL) {
@@ -397,8 +434,9 @@ static WERROR libnet_vampire_cb_apply_schema(struct libnet_vampire_cb_state *s,
 						 s_dsa,
 						 uptodateness_vector,
 						 c->gensec_skey,
-						 0,
-						 s, &schema_objs);
+						 dsdb_repl_flags,
+						 s,
+						 &schema_objs);
 	if (!W_ERROR_IS_OK(status)) {
 		DEBUG(0,("Failed to convert objects when trying to import over DRS (2nd pass, to store remote schema): %s\n", win_errstr(status)));
 		return status;
@@ -585,6 +623,7 @@ WERROR libnet_vampire_cb_store_chunk(void *private_data,
 	const struct drsuapi_DsReplicaCursor2CtrEx *uptodateness_vector;
 	struct dsdb_extended_replicated_objects *objs;
 	uint32_t req_replica_flags;
+	bool read_only_replica = false;
 	uint32_t dsdb_repl_flags = 0;
 	struct repsFromTo1 *s_dsa;
 	char *tmp_dns_name;
@@ -759,6 +798,11 @@ WERROR libnet_vampire_cb_store_chunk(void *private_data,
 
 	if (req_replica_flags & DRSUAPI_DRS_SPECIAL_SECRET_PROCESSING) {
 		dsdb_repl_flags |= DSDB_REPL_FLAG_EXPECT_NO_SECRETS;
+	}
+
+	read_only_replica = libnet_vampire_read_only_replica(c);
+	if (read_only_replica) {
+		dsdb_repl_flags |= DSDB_REPL_FLAG_READ_ONLY_REPLICA;
 	}
 
 	status = dsdb_replicated_objects_convert(s->ldb,

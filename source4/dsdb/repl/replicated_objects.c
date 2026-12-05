@@ -573,7 +573,9 @@ WERROR dsdb_convert_object_ex(struct ldb_context *ldb,
 		}
 	}
 
-	if (dsdb_repl_flags & DSDB_REPL_FLAG_PARTIAL_REPLICA) {
+	if (dsdb_repl_flags & (DSDB_REPL_FLAG_PARTIAL_REPLICA |
+			       DSDB_REPL_FLAG_READ_ONLY_REPLICA))
+	{
 		/* the instanceType type for partial_replica
 		   replication is sent via DRS with TYPE_WRITE set, but
 		   must be used on the client with TYPE_WRITE removed
