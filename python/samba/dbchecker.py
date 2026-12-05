@@ -3119,7 +3119,11 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
                 if "rIDSetReferences" not in obj:
                     # NO RID SET reference
                     # We are RID master, allocate it.
-                    error_count += 1
+                    #
+                    # An RODC has no RID Set: it doesn't create
+                    # security principals.
+                    if self.is_rid_master or not self.samdb.am_rodc():
+                        error_count += 1
 
                     if self.is_rid_master:
                         # Allocate a RID Set
