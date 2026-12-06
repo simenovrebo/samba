@@ -2410,6 +2410,8 @@ static int replmd_check_upgrade_links(struct ldb_context *ldb,
 {
 	uint32_t i;
 	const struct GUID *invocation_id = NULL;
+	struct ldb_val *sorted_values = NULL;
+
 	for (i=0; i<count; i++) {
 		NTSTATUS status;
 		uint32_t version;
@@ -2470,6 +2472,36 @@ static int replmd_check_upgrade_links(struct ldb_context *ldb,
 	 * early return in the RMD_VERSION found case.
 	 */
 	TYPESAFE_QSORT(dns, count, parsed_dn_compare);
+
+	/*
+	 * The values have to follow the sort as well. The callers
+	 * that write the values back do not all do that in the order
+	 * of dns[], replmd_process_linked_attribute() even uses an
+	 * index into dns[] as the index of a new value. As the values
+	 * now look like FL2003 ones they would be trusted to be
+	 * sorted the next time they are read, and the binary search
+	 * for a link target would miss values that are there.
+	 */
+	if (count == 0) {
+		return LDB_SUCCESS;
+	}
+
+	sorted_values = talloc_array(dns, struct ldb_val, count);
+	if (sorted_values == NULL) {
+		return ldb_oom(ldb);
+	}
+
+	for (i = 0; i < count; i++) {
+		sorted_values[i] = *dns[i].v;
+	}
+
+	for (i = 0; i < count; i++) {
+		el->values[i] = sorted_values[i];
+		dns[i].v = &el->values[i];
+	}
+
+	TALLOC_FREE(sorted_values);
+
 	return LDB_SUCCESS;
 }
 
