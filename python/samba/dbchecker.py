@@ -836,9 +836,9 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
         self.report("ERROR: incorrect DN %s component for %s in object %s - %s" % (mismatch_type, attrname, dn, val))
         dsdb_dn.dn = correct_dn
         confirmation_map = {
-            'string_dn': 'fix_all_string_dn_component_mismatch',
-            'GUID_dn': 'fix_all_GUID_dn_component_mismatch',
-            'SID_dn': 'fix_all_SID_dn_component_mismatch'
+            'string': 'fix_all_string_dn_component_mismatch',
+            'GUID': 'fix_all_GUID_dn_component_mismatch',
+            'SID': 'fix_all_SID_dn_component_mismatch'
         }
         try:
             confirmation_option = confirmation_map[mismatch_type]
