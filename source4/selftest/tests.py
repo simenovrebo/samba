@@ -1984,6 +1984,15 @@ for env in ['vampire_dc', 'promoted_dc']:
                            environ={'DC1': "$DC_SERVER", 'DC2': '$SERVER'},
                            extra_args=['-U$DOMAIN/$DC_USERNAME%$DC_PASSWORD'])
 
+# These DCs have the Recycle Bin enabled, which can't be undone
+env = "recyclebin_pair_dc"
+for test in ["recyclebin_pair", "repl_cross_nc_link"]:
+    planoldpythontestsuite(env, test,
+                           extra_path=[os.path.join(samba4srcdir, 'torture/drs/python')],
+                           name="samba4.drs.%s.python(%s)" % (test, env),
+                           environ={'DC1': "$DC_SERVER", 'DC2': '$SERVER'},
+                           extra_args=['-U$DOMAIN/$DC_USERNAME%$DC_PASSWORD'])
+
 # Environment chgdcpass has the Samba 4.5 GET_ANC behaviour, which we
 # set a knownfail to expect
 for env in ['vampire_dc', 'promoted_dc', 'chgdcpass']:
@@ -2474,7 +2483,8 @@ for env in ['vampire_dc', 'promoted_dc', 'rodc']:
 # check the databases are all OK. PLEASE LEAVE THIS AS THE LAST TEST
 for env in ["ad_dc", "fl2000dc", "fl2003dc", "fl2008r2dc",
             'vampire_dc', 'promoted_dc', 'backupfromdc', 'restoredc',
-            'renamedc', 'offlinebackupdc', 'labdc']:
+            'renamedc', 'offlinebackupdc', 'labdc',
+            'recyclebin_dc', 'recyclebin_pair_dc']:
     plantestsuite("samba4.blackbox.dbcheck(%s)" % env, env + ":local",
                   ["PYTHON=%s" % python,
                    os.path.join(bbdir, "dbcheck.sh"),
