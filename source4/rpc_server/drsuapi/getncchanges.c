@@ -2697,6 +2697,46 @@ static struct getncchanges_repl_chunk * getncchanges_chunk_new(TALLOC_CTX *mem_c
 }
 
 /*
+ * The extensions we sent in our DsBind reply tell the client if we have
+ * the Recycle Bin enabled, which it has to know before it applies what
+ * we send (MS-DRSR 4.1.10.6.1). If the Recycle Bin was enabled after
+ * the DsBind, the client has to bind again, like with Windows.
+ *
+ * A client that sent a short DsBindInfo didn't get these extensions
+ * and wouldn't get them with a new bind.
+ */
+static WERROR getncchanges_check_extensions(struct drsuapi_bind_state *b_state,
+					    struct ldb_context *sam_ctx)
+{
+	const struct drsuapi_DsBindInfoCtr *local_info = b_state->local_info;
+	bool enabled = false;
+	int ret;
+
+	if (local_info == NULL || local_info->length != 48) {
+		return WERR_OK;
+	}
+	if (local_info->info.info48.supported_extensions_ext &
+	    DRSUAPI_SUPPORTED_EXTENSION_RECYCLE_BIN)
+	{
+		return WERR_OK;
+	}
+
+	ret = dsdb_dsa_recyclebin_enabled(sam_ctx, &enabled);
+	if (ret != LDB_SUCCESS) {
+		DBG_WARNING("Failed to check the Recycle Bin: %s\n",
+			    ldb_errstring(sam_ctx));
+		return WERR_OK;
+	}
+	if (!enabled) {
+		return WERR_OK;
+	}
+
+	DBG_NOTICE("The Recycle Bin was enabled after this DsBind, "
+		   "the client has to bind again\n");
+	return WERR_DS_DRS_EXTENSIONS_CHANGED;
+}
+
+/*
   drsuapi_DsGetNCChanges
 
   see MS-DRSR 4.1.10.5.2 for basic logic of this function
@@ -2789,6 +2829,15 @@ WERROR dcesrv_drsuapi_DsGetNCChanges(struct dcesrv_call_state *dce_call, TALLOC_
 	if (ret == LDB_SUCCESS && am_rodc) {
 		DEBUG(0,(__location__ ": DsGetNCChanges attempt on RODC\n"));
 		return WERR_DS_DRA_SOURCE_DISABLED;
+	}
+
+	if (req10->extended_op == DRSUAPI_EXOP_NONE) {
+		werr = getncchanges_check_extensions(b_state, sam_ctx);
+		if (!W_ERROR_IS_OK(werr)) {
+			/* Windows sends this as a fault, not as the result */
+			dce_call->fault_code = W_ERROR_V(werr);
+			return werr;
+		}
 	}
 
 	/*
