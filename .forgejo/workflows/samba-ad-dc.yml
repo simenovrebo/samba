@@ -41,6 +41,7 @@ jobs:
         samba4.drs.repl_cross_nc_link
         samba4.drs.link_upgrade
         samba4.blackbox.dbcheck.rodc.
+        samba4.drs.replica_sync_rodc
         samba.tests.samba_tool.visualize_drs.vampire_dc.
     steps:
       - name: Host info
