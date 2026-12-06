@@ -37,6 +37,8 @@ jobs:
         samba4.ldap.linked_attributes.python
         samba.tests.uptodateness
         samba.tests.dbcheck_deleted_objects
+        samba4.drs.repl_cross_nc_link
+        samba4.drs.link_upgrade
         samba4.blackbox.dbcheck.rodc.
         samba.tests.samba_tool.visualize_drs.vampire_dc.
     steps:
