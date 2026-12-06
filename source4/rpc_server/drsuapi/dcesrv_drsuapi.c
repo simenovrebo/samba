@@ -172,9 +172,10 @@ static WERROR dcesrv_drsuapi_DsBind(struct dcesrv_call_state *dce_call, TALLOC_C
 	}
 
 	/*
-	 * fill in our local bind info
+	 * fill in our local bind info, which is kept with the bind
+	 * handle
 	 */
-	local_info = talloc_zero(mem_ctx, struct drsuapi_DsBindInfoCtr);
+	local_info = talloc_zero(b_state, struct drsuapi_DsBindInfoCtr);
 	W_ERROR_HAVE_NO_MEMORY(local_info);
 
 	/*
