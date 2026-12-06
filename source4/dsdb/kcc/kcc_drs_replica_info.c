@@ -381,12 +381,17 @@ struct ncList {
 };
 
 /*
-  Fill 'master_nc_list' with the master ncs hosted by this server
+  Fill 'master_nc_list' with the ncs hosted by this server: the writable
+  ones, the read-only full replicas of an RODC, and the partial replicas
+  of a GC
 */
 static WERROR get_master_ncs(TALLOC_CTX *mem_ctx, struct ldb_context *samdb,
 			     const char *ntds_guid_str, struct ncList **master_nc_list)
 {
-	const char *attrs[] = { "msDS-hasMasterNCs", "hasPartialReplicaNCs", NULL };
+	const char *attrs[] = {"msDS-hasMasterNCs",
+			       "msDS-hasFullReplicaNCs",
+			       "hasPartialReplicaNCs",
+			       NULL};
 	struct ldb_result *res;
 	struct ncList *nc_list = NULL;
 	struct ncList *nc_list_elem;
