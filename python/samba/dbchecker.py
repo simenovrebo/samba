@@ -103,6 +103,7 @@ class dbcheck(object):
             "fix_all_orphaned_backlinks": None,
             "fix_all_missing_forward_links": None,
             "recover_all_forward_links": None,
+            "fix_all_unsorted_links": None,
             "fix_rmd_flags": None,
             "fix_ntsecuritydescriptor": None,
             "fix_ntsecuritydescriptor_owner_group": None,
@@ -985,6 +986,70 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
             assert duplicate_cache_key in self.duplicate_link_cache
             self.duplicate_link_cache[duplicate_cache_key] = False
 
+    def has_unsorted_links(self, obj, attrname, syntax_oid, linkID):
+        """Check that the values of a forward link are stored in the
+        order of the objectGUID of their targets. With the sortedLinks
+        feature the database is trusted to have them like that, and a
+        value is not found if they are not.
+
+        Returns the sorted values if they are not, otherwise None."""
+        if linkID == 0 or linkID & 1:
+            return None
+
+        if len(obj[attrname]) < 2:
+            return None
+
+        sorted_links = False
+        for feature in self.compatibleFeatures:
+            if str(feature) == "sortedLinks":
+                sorted_links = True
+        if not sorted_links:
+            return None
+
+        dsdb_dns = []
+        for val in obj[attrname]:
+            dsdb_dn = dsdb_dn_by_syntax_oid(self.samdb, val, syntax_oid)
+            if dsdb_dn.dn.get_extended_component("GUID") is None:
+                # reported by check_dn()
+                return None
+            if dsdb_dn.dn.get_extended_component("RMD_VERSION") is None:
+                # Links without metadata are sorted when they are
+                # upgraded
+                return None
+            dsdb_dns.append(dsdb_dn)
+
+        # See BaseDsdbDn.__cmp__()
+        stored = [str(dsdb_dn) for dsdb_dn in dsdb_dns]
+        expected = [str(dsdb_dn) for dsdb_dn in sorted(dsdb_dns)]
+        if stored == expected:
+            return None
+
+        return expected
+
+    def err_unsorted_links(self, obj, attrname, vals):
+        """handle forward link values that are not stored sorted"""
+        self.report("ERROR: Unsorted forward link values for attribute "
+                    "'%s' in '%s'" % (attrname, obj.dn))
+
+        if not self.confirm_all("Sort the forward links in attribute '%s'"
+                                % attrname, 'fix_all_unsorted_links'):
+            self.report("Not sorting the forward links in attribute '%s' "
+                        "of '%s'" % (attrname, obj.dn))
+            return False
+
+        m = ldb.Message()
+        m.dn = obj.dn
+        m['value'] = ldb.MessageElement(vals, ldb.FLAG_MOD_REPLACE, attrname)
+        control = ("local_oid:%s:1" %
+                   dsdb.DSDB_CONTROL_DBCHECK_FIX_DUPLICATE_LINKS)
+        if not self.do_modify(m, [control],
+                              "Failed to sort the links in attribute '%s'"
+                              % attrname):
+            return False
+
+        self.report("Sorted the links in attribute '%s'" % attrname)
+        return True
+
     def err_no_fsmoRoleOwner(self, obj):
         """handle a missing fSMORoleOwner"""
         self.report("ERROR: fSMORoleOwner not found for role %s" % (obj.dn))
@@ -1436,6 +1501,14 @@ newSuperior: %s""" % (str(from_dn), str(to_rdn), str(to_base)))
             self.err_recover_forward_links(obj, attrname, vals)
             # We should continue with the fixed values
             obj[attrname] = ldb.MessageElement(vals, 0, attrname)
+
+        elif not (is_member_link and self.quick_membership_checks):
+            vals = self.has_unsorted_links(obj, attrname, syntax_oid, linkID)
+            if vals is not None:
+                error_count += 1
+                fixed = self.err_unsorted_links(obj, attrname, vals)
+                if fixed:
+                    obj[attrname] = ldb.MessageElement(vals, 0, attrname)
 
         for val in obj[attrname]:
             dsdb_dn = dsdb_dn_by_syntax_oid(self.samdb, val, syntax_oid)
