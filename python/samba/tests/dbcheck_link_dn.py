@@ -1,5 +1,5 @@
 # Unix SMB/CIFS implementation.
-# Tests for dbcheck on the DN string of a link
+# Tests for dbcheck on the stored values of a link
 #
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,7 +22,7 @@ from samba.tests.dsdb_optional_features import OptionalFeatureTestBase
 
 
 class LinkDnStringTests(OptionalFeatureTestBase):
-    """dbcheck on a link whose DN string is not the DN of its target"""
+    """dbcheck on links that are not stored as they should be"""
 
     def dbcheck(self, args=""):
         return self.run_command(
@@ -76,3 +76,69 @@ class LinkDnStringTests(OptionalFeatureTestBase):
         self.assertEqual(result, 0, f"{out}\n{err}")
         self.assertIn("(0 errors)", out)
         self.assertTrue(self.stored_member(group_dn).endswith(user_dn))
+
+    def test_unsorted_links(self):
+        """The values of a link are stored in the order of the GUIDs of
+        their targets, and are searched like that"""
+        samdb = self.samdb
+        base_dn = samdb.domain_dn()
+        group_dn = f"CN=unsorted-group,CN=Users,{base_dn}"
+        user_dns = [f"CN=unsorted-user{i},CN=Users,{base_dn}"
+                    for i in range(3)]
+
+        for user_dn in user_dns:
+            samdb.add({"dn": user_dn, "objectClass": "user"})
+        samdb.add({"dn": group_dn,
+                   "objectClass": "group",
+                   "member": user_dns})
+
+        (result, out, err) = self.dbcheck()
+        self.assertEqual(result, 0, f"{out}\n{err}")
+        self.assertIn("(0 errors)", out)
+
+        res = samdb.search(base=group_dn,
+                           scope=ldb.SCOPE_BASE,
+                           attrs=["member"],
+                           controls=["extended_dn:1:1",
+                                     "reveal_internals:0"])
+        sorted_values = [str(v) for v in res[0]["member"]]
+        self.assertEqual(len(sorted_values), 3)
+        unsorted_values = list(reversed(sorted_values))
+
+        msg = ldb.Message()
+        msg.dn = ldb.Dn(samdb, group_dn)
+        msg["member"] = ldb.MessageElement(unsorted_values,
+                                           ldb.FLAG_MOD_REPLACE,
+                                           "member")
+        raw_replace = dsdb.DSDB_CONTROL_DBCHECK_FIX_DUPLICATE_LINKS
+        samdb.modify(msg, [f"local_oid:{raw_replace}:1",
+                           f"local_oid:{dsdb.DSDB_CONTROL_DBCHECK}:0"])
+
+        usn_before = samdb.search(base="", scope=ldb.SCOPE_BASE,
+                                  attrs=["highestCommittedUSN"])
+
+        (result, out, err) = self.dbcheck()
+        self.assertNotEqual(result, 0, f"{out}\n{err}")
+        self.assertIn("Unsorted forward link values for attribute "
+                      "'member'", out)
+        self.assertIn("(1 errors)", out)
+
+        (result, out, err) = self.dbcheck("--fix --yes")
+        self.assertIn("Sorted the links in attribute 'member'", out)
+
+        (result, out, err) = self.dbcheck()
+        self.assertEqual(result, 0, f"{out}\n{err}")
+        self.assertIn("(0 errors)", out)
+
+        res = samdb.search(base=group_dn,
+                           scope=ldb.SCOPE_BASE,
+                           attrs=["member"],
+                           controls=["extended_dn:1:1",
+                                     "reveal_internals:0"])
+        self.assertEqual([str(v) for v in res[0]["member"]], sorted_values)
+
+        # Nothing to replicate: the values are the same
+        usn_after = samdb.search(base="", scope=ldb.SCOPE_BASE,
+                                 attrs=["highestCommittedUSN"])
+        self.assertEqual(str(usn_after[0]["highestCommittedUSN"][0]),
+                         str(usn_before[0]["highestCommittedUSN"][0]))
