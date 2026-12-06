@@ -31,6 +31,7 @@
 import drs_base
 import samba.tests
 import time
+import json
 import ldb
 from samba.common import get_string
 
@@ -80,6 +81,21 @@ objectClass: organizationalUnit
         self.assertTrue(not("objectCategory" in ou_cur))
         self.assertTrue(dodn in str(ou_cur["dn"]),
                         "OU %s is deleted but it is not located under %s!" % (name_cur, dodn))
+
+    def test_showrepl_inbound_neighbours(self):
+        """An RODC has its naming contexts in msDS-hasFullReplicaNCs,
+        and replicates them from a writable DC"""
+        creds = self.get_credentials()
+        cmdline_creds = "-U%s/%s%%%s" % (creds.get_domain(),
+                                         creds.get_username(),
+                                         creds.get_password())
+        out = self.check_output("samba-tool drs showrepl %s %s --json" %
+                                (self.dnsname_dc2, cmdline_creds))
+        d = json.loads(get_string(out))
+        ncs = set(n["NC dn"] for n in d["repsFrom"])
+        self.assertIn(self.domain_dn, ncs)
+        self.assertIn(self.config_dn, ncs)
+        self.assertIn(self.schema_dn, ncs)
 
     def test_ReplConflictsRODC(self):
         """Tests that objects created in conflict become conflict DNs"""
