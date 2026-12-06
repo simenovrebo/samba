@@ -2465,11 +2465,15 @@ sub check_env($$)
 	schema_dc      => ["dns_hub"],
 	schema_pair_dc => ["schema_dc"],
 
+	recyclebin_dc      => ["dns_hub"],
+	recyclebin_pair_dc => ["recyclebin_dc"],
+
 	none                 => [],
 );
 
 %Samba4::ENV_DEPS_POST = (
 	schema_dc => ["schema_pair_dc"],
+	recyclebin_dc => ["recyclebin_pair_dc"],
 );
 
 sub return_alias_env
@@ -3195,6 +3199,140 @@ sub setup_schema_pair_dc
 	unless (system($repl_cmd) == 0) {
 		warn("Post-update schema replication failed\n$repl_cmd");
 		return undef;
+	}
+
+	return $env;
+}
+
+# The first DC of a pair that has the Recycle Bin enabled. As that can't be
+# disabled again, these DCs are not used for anything else.
+sub setup_recyclebin_dc
+{
+	my ($self, $path) = @_;
+
+	my $provision_args = ["--backend-store=$self->{default_ldb_backend}"];
+
+	my $env = $self->provision_ad_dc($path,
+					 "rbindc1",
+					 "RBINDOMAIN",
+					 "recyclebin.samba.example.com",
+					 undef,
+					 "",
+					 $provision_args);
+	unless ($env) {
+		return undef;
+	}
+
+	if (not defined($self->check_or_start($env, "prefork"))) {
+	    return undef;
+	}
+
+	my $upn_array = ["$env->{REALM}.upn"];
+	my $spn_array = ["$env->{REALM}.spn"];
+
+	if ($self->setup_namespaces($env, $upn_array, $spn_array) != 0) {
+		return undef;
+	}
+
+	return $env;
+}
+
+# The second DC of the Recycle Bin pair. The Recycle Bin is enabled on the
+# first DC when both DCs are running, so the second DC gets it by replication.
+sub setup_recyclebin_pair_dc
+{
+	# note: dcvars contains the env info for the dependent testenv
+	# ('recyclebin_dc')
+	my ($self, $prefix, $dcvars) = @_;
+	print "Preparing RECYCLE BIN PAIR DC...\n";
+
+	my ($env, $ctx) = $self->prepare_dc_testenv($prefix, "rbindc2",
+						    $dcvars->{DOMAIN},
+						    $dcvars->{REALM},
+						    $dcvars->{PASSWORD},
+						    "");
+
+	my $samba_tool =  Samba::bindir_path($self, "samba-tool");
+	my $cmd_vars = $self->get_cmd_env_vars($env);
+	my $base_dn = "DC=".join(",DC=", split(/\./, $dcvars->{REALM}));
+
+	my $join_cmd = $cmd_vars;
+	$join_cmd .= "$samba_tool domain join $env->{CONFIGURATION} $dcvars->{REALM} DC --realm=$dcvars->{REALM}";
+	$join_cmd .= " -U$dcvars->{DC_USERNAME}\%$dcvars->{DC_PASSWORD} ";
+	$join_cmd .= " --backend-store=$self->{default_ldb_backend}";
+
+	unless (system($join_cmd) == 0) {
+		warn("Join failed\n$join_cmd");
+		return undef;
+	}
+
+	$self->set_pdc_env_vars($env, $dcvars);
+	$env->{DC_REALM} = $dcvars->{DC_REALM};
+
+	# start samba for the new DC
+	if (not defined($self->check_or_start($env, "standard"))) {
+	    return undef;
+	}
+
+	# Make sure both DCs have repsFrom and repsTo for each other
+	# before the Recycle Bin is enabled
+	my @repl_cmds = ();
+	foreach my $nc ("CN=Configuration,$base_dn", $base_dn) {
+		my $cmd = $cmd_vars;
+		$cmd .= "$samba_tool drs replicate $dcvars->{SERVER} $env->{SERVER}";
+		$cmd .= " $env->{CONFIGURATION} \"$nc\"";
+		$cmd .= " -U$dcvars->{DC_USERNAME}\%$dcvars->{DC_PASSWORD}";
+		push(@repl_cmds, $cmd);
+	}
+	my @pull_cmds = ();
+	foreach my $nc ("CN=Configuration,$base_dn", $base_dn) {
+		my $cmd = $cmd_vars;
+		$cmd .= "$samba_tool drs replicate $env->{SERVER} $dcvars->{SERVER}";
+		$cmd .= " $env->{CONFIGURATION} \"$nc\"";
+		$cmd .= " -U$dcvars->{DC_USERNAME}\%$dcvars->{DC_PASSWORD}";
+		push(@pull_cmds, $cmd);
+	}
+	foreach my $cmd (@repl_cmds, @pull_cmds) {
+		unless (system($cmd) == 0) {
+			warn("Failed to replicate\n$cmd");
+			return undef;
+		}
+	}
+
+	# The Recycle Bin can only be enabled against the local database
+	my $enable_cmd = $self->get_cmd_env_vars($dcvars);
+	$enable_cmd .= "$samba_tool forest optionalfeature enable";
+	$enable_cmd .= " \"Recycle Bin Feature\"";
+	$enable_cmd .= " -H $dcvars->{PRIVATEDIR}/sam.ldb";
+	$enable_cmd .= " $dcvars->{CONFIGURATION}";
+
+	unless (system($enable_cmd) == 0) {
+		warn("Failed to enable the Recycle Bin\n$enable_cmd");
+		return undef;
+	}
+
+	# The domain NC first: the second DC enables the Recycle Bin for
+	# itself there, before CN=Partitions of the configuration NC
+	# says that the forest has it.
+	#
+	# This is expected to fail twice with
+	# WERR_DS_DRS_EXTENSIONS_CHANGED: the first DC wants a new DsBind
+	# as its extensions changed, and then the second DC enables the
+	# Recycle Bin instead of applying the reply, and binds again to
+	# tell the first DC.
+	foreach my $cmd (reverse(@pull_cmds)) {
+		my $ok = 0;
+		foreach my $try (1..4) {
+			if (system($cmd) == 0) {
+				$ok = 1;
+				last;
+			}
+			print "Replication after enabling the Recycle Bin: try $try failed\n";
+		}
+		unless ($ok) {
+			warn("Failed to replicate\n$cmd");
+			return undef;
+		}
 	}
 
 	return $env;

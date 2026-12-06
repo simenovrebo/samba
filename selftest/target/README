@@ -129,6 +129,14 @@ allowed processes artificially low, to test that new connections are refused
 correctly.  Due to the limited number of connections accepted, it's not
 recommended to use this testenv for anything else.
 
+recyclebin_dc
+----------------
+This is a 2-DC testenv setup (recyclebin_dc and recyclebin_pair_dc).
+We provision the first DC, join the second and start Samba on both. Then
+the Recycle Bin is enabled on the first DC and replicated to the second.
+The Recycle Bin can't be disabled again, and changes how objects are
+deleted, so these DCs are only used for tests that need it.
+
 schema_dc
 ----------------
 This is a 2-DC testenv setup (schema_dc and schema_pair_dc).

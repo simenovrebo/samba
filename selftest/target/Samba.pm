@@ -643,6 +643,7 @@ sub realm_to_ip_mappings
 		'renamedom.samba.example.com'     => 'renamedc',
 		'labdom.samba.example.com'        => 'labdc',
 		'schema.samba.example.com'        => 'liveupgrade1dc',
+		'recyclebin.samba.example.com'    => 'rbindc1',
 		'prockilldom.samba.example.com'   => 'prockilldc',
 		'proclimit.samba.example.com'     => 'proclimitdc',
 		'samba.example.com'               => 'localdc',
@@ -736,12 +737,14 @@ sub get_interface($)
 		admemautorid      => 62,
 
 		rootdnsforwarder  => 64,
+		rbindc1           => 65,
+		rbindc2           => 66,
 
 		# Note: that you also need to update dns_hub.py when adding a new
 		# multi-DC testenv
-		# update lib/socket_wrapper/socket_wrapper.c
-		#  #define MAX_WRAPPED_INTERFACES 64
-		# if you wish to have more than 64 interfaces
+		# update third_party/socket_wrapper/socket_wrapper.c
+		#  #define MAX_WRAPPED_INTERFACES 128
+		# if you wish to have more than 128 interfaces
 	);
 
 	if (not defined($testenv_iface_mapping{$netbiosname})) {
